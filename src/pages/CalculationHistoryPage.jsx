@@ -538,10 +538,17 @@ export default function CalculationHistoryPage({
                             </span>
                             {isTable ? (
                               details.is_exact ? (
-                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
-                                  <Table className="w-3 h-3" />
-                                  <span>Cocok Persis Master (Valid)</span>
-                                </span>
+                                details.has_fraction ? (
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200 flex items-center gap-1">
+                                    <Table className="w-3 h-3" />
+                                    <span>Titik Master + Fraksi ({details.rate_per_0_1_cm} L/0.1cm)</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
+                                    <Table className="w-3 h-3" />
+                                    <span>Cocok Persis Master (Valid)</span>
+                                  </span>
+                                )
                               ) : (
                                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200 flex items-center gap-1">
                                   <AlertCircle className="w-3 h-3" />

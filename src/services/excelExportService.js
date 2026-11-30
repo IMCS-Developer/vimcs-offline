@@ -447,20 +447,34 @@ export const excelExportService = {
         border: BORDERS.tableCell,
       });
 
-      // Status Kesesuaian Master (SAMA PERSIS vs TIDAK DITEMUKAN 0 L)
-      const statusLabel = isTable
-        ? isExactMatch
-          ? 'SAMA PERSIS (VALID)'
-          : 'TIDAK DITEMUKAN (0 L)'
-        : 'FAKTOR LINEAR VALID';
+      // Status Kesesuaian Master (SAMA PERSIS vs FRAKSI KOMA vs TIDAK DITEMUKAN 0 L)
+      let statusLabel = 'FAKTOR LINEAR VALID';
+      let statusBg = COLORS.emeraldLight;
+      let statusTextColor = COLORS.emeraldText;
+
+      if (isTable) {
+        if (isExactMatch && details.has_fraction) {
+          statusLabel = `MASTER + FRAKSI (${details.rate_per_0_1_cm} L/0.1cm)`;
+          statusBg = 'E0F2FE'; // Sky light
+          statusTextColor = '0369A1'; // Sky text
+        } else if (isExactMatch) {
+          statusLabel = 'SAMA PERSIS (VALID)';
+          statusBg = COLORS.emeraldLight;
+          statusTextColor = COLORS.emeraldText;
+        } else {
+          statusLabel = 'TIDAK DITEMUKAN (0 L)';
+          statusBg = COLORS.redLight;
+          statusTextColor = COLORS.redText;
+        }
+      }
 
       setCell(ws, r, 7, statusLabel, {
-        fill: { fgColor: { rgb: isExactMatch ? COLORS.emeraldLight : COLORS.redLight } },
+        fill: { fgColor: { rgb: statusBg } },
         font: {
           name: 'Calibri',
           sz: 9,
           bold: true,
-          color: { rgb: isExactMatch ? COLORS.emeraldText : COLORS.redText },
+          color: { rgb: statusTextColor },
         },
         alignment: { horizontal: 'center', vertical: 'center' },
         border: BORDERS.tableCell,

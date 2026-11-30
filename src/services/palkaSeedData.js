@@ -7,6 +7,7 @@ export const PALKA_DEFAULT_TANKS = [
   {
     "id": 3,
     "code": "PALKA-01",
+    "rate_per_0_1_cm": 66.0,
     "name": "Palka 01",
     "calibration_type": "TABLE",
     "liter_per_cm": 319.31,
@@ -1585,6 +1586,7 @@ export const PALKA_DEFAULT_TANKS = [
   {
     "id": 4,
     "code": "PALKA-02",
+    "rate_per_0_1_cm": 66.0,
     "name": "Palka 02",
     "calibration_type": "TABLE",
     "liter_per_cm": 319.23,
@@ -3163,6 +3165,7 @@ export const PALKA_DEFAULT_TANKS = [
   {
     "id": 5,
     "code": "PALKA-03",
+    "rate_per_0_1_cm": 66.0,
     "name": "Palka 03",
     "calibration_type": "TABLE",
     "liter_per_cm": 655.72,
@@ -4789,6 +4792,7 @@ export const PALKA_DEFAULT_TANKS = [
   {
     "id": 6,
     "code": "PALKA-04",
+    "rate_per_0_1_cm": 66.0,
     "name": "Palka 04",
     "calibration_type": "TABLE",
     "liter_per_cm": 655.2,
@@ -6411,6 +6415,7 @@ export const PALKA_DEFAULT_TANKS = [
   {
     "id": 7,
     "code": "PALKA-05",
+    "rate_per_0_1_cm": 67.0,
     "name": "Palka 05",
     "calibration_type": "TABLE",
     "liter_per_cm": 664.76,
@@ -8021,6 +8026,7 @@ export const PALKA_DEFAULT_TANKS = [
   {
     "id": 8,
     "code": "PALKA-06",
+    "rate_per_0_1_cm": 66.0,
     "name": "Palka 06",
     "calibration_type": "TABLE",
     "liter_per_cm": 653.46,
@@ -9639,6 +9645,7 @@ export const PALKA_DEFAULT_TANKS = [
   {
     "id": 9,
     "code": "PALKA-07",
+    "rate_per_0_1_cm": 68.0,
     "name": "Palka 07",
     "calibration_type": "TABLE",
     "liter_per_cm": 681.29,
@@ -11249,6 +11256,7 @@ export const PALKA_DEFAULT_TANKS = [
   {
     "id": 10,
     "code": "PALKA-08",
+    "rate_per_0_1_cm": 66.0,
     "name": "Palka 08",
     "calibration_type": "TABLE",
     "liter_per_cm": 682.92,

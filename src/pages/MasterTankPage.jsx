@@ -30,6 +30,7 @@ export default function MasterTankPage({
   const [name, setName] = useState('');
   const [calibrationType, setCalibrationType] = useState('LINEAR');
   const [literPerCm, setLiterPerCm] = useState('');
+  const [ratePer01Cm, setRatePer01Cm] = useState('66');
   const [capacity, setCapacity] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [displayOrder, setDisplayOrder] = useState(0);
@@ -45,6 +46,7 @@ export default function MasterTankPage({
       const calType = tank.calibration_type || (tank.sounding_table?.length > 0 ? 'TABLE' : 'LINEAR');
       setCalibrationType(calType);
       setLiterPerCm(tank.liter_per_cm || '');
+      setRatePer01Cm(tank.rate_per_0_1_cm != null ? String(tank.rate_per_0_1_cm) : '66');
       setCapacity(tank.capacity_liters || '');
       setIsActive(tank.is_active ?? true);
       setDisplayOrder(tank.display_order ?? 0);
@@ -65,6 +67,7 @@ export default function MasterTankPage({
       setName('');
       setCalibrationType('LINEAR');
       setLiterPerCm('');
+      setRatePer01Cm('66');
       setCapacity('');
       setIsActive(true);
       setDisplayOrder(tanks.length + 1);
@@ -133,6 +136,7 @@ export default function MasterTankPage({
       name: name.trim(),
       calibration_type: calibrationType,
       liter_per_cm: parseFloat(literPerCm) || 0,
+      rate_per_0_1_cm: parseFloat(ratePer01Cm) || 66.0,
       capacity_liters: parseFloat(capacity) || 0,
       is_active: Boolean(isActive),
       display_order: parseInt(displayOrder, 10) || 0,
@@ -283,8 +287,12 @@ export default function MasterTankPage({
                       <div className="font-mono font-bold text-purple-900 text-xs sm:text-sm mt-0.5">
                         {minCm} cm ({minVol.toLocaleString('id-ID')} L) s/d {maxCm} cm ({maxVol.toLocaleString('id-ID')} L)
                       </div>
-                      <div className="text-[10px] text-slate-500 mt-0.5">
-                        Laju interpolasi rata-rata: {tank.liter_per_cm} L/cm
+                      <div className="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span>Laju rata-rata: {tank.liter_per_cm} L/cm</span>
+                        <span>•</span>
+                        <span className="font-semibold text-purple-800 bg-purple-100/80 px-1.5 py-0.5 rounded">
+                          Nilai per 0.1 cm: {tank.rate_per_0_1_cm || 66} L
+                        </span>
                       </div>
                     </div>
 
@@ -439,41 +447,97 @@ export default function MasterTankPage({
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    {calibrationType === 'TABLE' ? 'Faktor Rata-rata (L/cm)' : 'Faktor Tera (1 cm = L)'}
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="Misal: 66.5"
-                    value={literPerCm}
-                    onChange={(e) => setLiterPerCm(e.target.value)}
-                    className="w-full font-mono text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20"
-                    required
-                  />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">
-                    {calibrationType === 'TABLE' ? 'Fallback perkalian di luar tabel' : 'Liter per centimeter'}
-                  </span>
-                </div>
+              {calibrationType === 'TABLE' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-purple-900 mb-1">
+                      Nilai per 0.1 cm (Liter)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Misal: 66"
+                      value={ratePer01Cm}
+                      onChange={(e) => setRatePer01Cm(e.target.value)}
+                      className="w-full font-mono text-sm px-3 py-2 border border-purple-200 rounded-lg focus:ring-2 focus:ring-purple-400/20 bg-purple-50/50 font-bold text-purple-900"
+                      required
+                    />
+                    <span className="text-[10px] text-purple-700 mt-0.5 block">
+                      Standar palka saat input koma
+                    </span>
+                  </div>
 
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Kapasitas Maksimal (Liter)
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="Misal: 250000"
-                    value={capacity}
-                    onChange={(e) => setCapacity(e.target.value)}
-                    className="w-full font-mono text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20"
-                  />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">
-                    Kapasitas maksimum tangki/palka
-                  </span>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Faktor Rata-rata (L/cm)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Misal: 66.5"
+                      value={literPerCm}
+                      onChange={(e) => setLiterPerCm(e.target.value)}
+                      className="w-full font-mono text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20"
+                      required
+                    />
+                    <span className="text-[10px] text-slate-400 mt-0.5 block">
+                      Rata-rata kenaikan per 1 cm
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Kapasitas Maksimal (Liter)
+                    </label>
+                    <input
+                      type="number"
+                      placeholder="Misal: 250000"
+                      value={capacity}
+                      onChange={(e) => setCapacity(e.target.value)}
+                      className="w-full font-mono text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20"
+                    />
+                    <span className="text-[10px] text-slate-400 mt-0.5 block">
+                      Kapasitas maksimum palka
+                    </span>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Faktor Tera (1 cm = L)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Misal: 66.0"
+                      value={literPerCm}
+                      onChange={(e) => setLiterPerCm(e.target.value)}
+                      className="w-full font-mono text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20"
+                      required
+                    />
+                    <span className="text-[10px] text-slate-400 mt-0.5 block">
+                      Liter per centimeter
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Kapasitas Maksimal (Liter)
+                    </label>
+                    <input
+                      type="number"
+                      placeholder="Misal: 250000"
+                      value={capacity}
+                      onChange={(e) => setCapacity(e.target.value)}
+                      className="w-full font-mono text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20"
+                    />
+                    <span className="text-[10px] text-slate-400 mt-0.5 block">
+                      Kapasitas maksimum tangki
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>

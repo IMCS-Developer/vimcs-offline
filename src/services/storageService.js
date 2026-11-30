@@ -47,6 +47,46 @@ const DEFAULT_TANKS = [...JETTY_DEFAULT_TANKS, ...PALKA_DEFAULT_TANKS];
 
 export const PRODUCTION_API_URL = 'http://103.15.226.184';
 
+/**
+ * Nilai resmi per 0.1 cm konsisten untuk setiap Palka (Palka 1-8):
+ * Palka 1 = 66, Palka 2 = 66, Palka 3 = 66, Palka 4 = 66
+ * Palka 5 = 67
+ * Palka 6 = 66
+ * Palka 7 = 68, Palka 8 = 66
+ */
+export const PALKA_RATE_PER_01_CM = {
+  1: 66.0,
+  2: 66.0,
+  3: 66.0,
+  4: 66.0,
+  5: 67.0,
+  6: 66.0,
+  7: 68.0,
+  8: 66.0,
+};
+
+export function getPalkaNumber(tank) {
+  if (!tank) return null;
+  const str = `${tank.code || ''} ${tank.name || ''}`.toUpperCase();
+  const match = str.match(/PALKA[-_\s]*0?(\d+)/i);
+  if (match) {
+    return parseInt(match[1], 10);
+  }
+  return null;
+}
+
+export function getPalkaRatePer01Cm(tank) {
+  if (tank?.rate_per_0_1_cm != null && !isNaN(parseFloat(tank.rate_per_0_1_cm))) {
+    const val = parseFloat(tank.rate_per_0_1_cm);
+    if (val > 0) return val;
+  }
+  const palkaNum = getPalkaNumber(tank);
+  if (palkaNum && PALKA_RATE_PER_01_CM[palkaNum] != null) {
+    return PALKA_RATE_PER_01_CM[palkaNum];
+  }
+  return 66.0;
+}
+
 const isLocalOrInvalidEndpoint = (url) => {
   if (!url || typeof url !== 'string') return true;
   const s = url.toLowerCase().trim();
@@ -91,8 +131,12 @@ export const storageService = {
 
   /**
    * Menghitung volume liter dari tangki berdasarkan tinggi sounding (cm).
-   * Ketentuan Master Palka (TABLE): Wajib sama persis dengan angka cm di master tabel tera.
-   * Jika tidak ada angka persis cm nya di master, tidak boleh interpolasi (0 kan saja liternya).
+   * Ketentuan Master Palka (TABLE):
+   * 1. Jika cm bulat persis di master: ambil nilai volume dari tabel tera.
+   * 2. Jika cm ada koma / desimal:
+   *    Volume = V_master(Math.floor(cm)) + (fraksi_koma / 0.1) * rate_per_0_1_cm
+   *    (Palka 1-4 = 66 L/0.1cm, Palka 5 = 67 L/0.1cm, Palka 6 = 66 L/0.1cm, Palka 7 = 68 L/0.1cm, Palka 8 = 66 L/0.1cm)
+   * 3. Jika angka dasar cm tidak ada di tabel master palka: 0 Liter.
    */
   calculateTankVolume(tank, soundingCm) {
     const cm = parseFloat(soundingCm) || 0;
@@ -100,15 +144,28 @@ export const storageService = {
 
     if (tank?.calibration_type === 'TABLE' && tank?.sounding_table) {
       const table = this.parseSoundingTable(tank.sounding_table);
-      if (table.length > 0) {
-        // HANYA COCOK PERSIS: Jika tidak ada angka persis cm di tabel master palka, jangan kalkulasi (0 L)
-        const exactMatch = table.find((p) => Math.abs(p.cm - cm) < 0.0001);
-        if (exactMatch) {
-          return exactMatch.volume;
-        }
-        // Tidak ada angka persis di tabel master palka -> 0 Liter (tidak halu / tanpa interpolasi)
-        return 0;
+      if (table.length === 0) return 0;
+
+      // 1. Cek apakah ada kecocokan persis pada tabel kalibrasi (misal 10.0 cm)
+      const exactMatch = table.find((p) => Math.abs(p.cm - cm) < 0.0001);
+      if (exactMatch) {
+        return exactMatch.volume;
       }
+
+      // 2. Jika input memiliki angka koma / desimal:
+      const baseCm = Math.floor(cm);
+      const fractionCm = Math.round((cm - baseCm) * 1000) / 1000;
+
+      // Cek apakah angka dasar (baseCm) ada di master data tabel palka
+      const baseMatch = table.find((p) => Math.abs(p.cm - baseCm) < 0.0001);
+      if (baseMatch && fractionCm > 0) {
+        const ratePer01 = getPalkaRatePer01Cm(tank);
+        const fractionUnits = Math.round((fractionCm / 0.1) * 100) / 100;
+        const fractionVol = Math.round(fractionUnits * ratePer01 * 100) / 100;
+        return Math.round((baseMatch.volume + fractionVol) * 100) / 100;
+      }
+
+      // Tidak ada angka dasar persis di tabel master palka -> 0 Liter (tidak halu)
       return 0;
     }
 
@@ -133,6 +190,7 @@ export const storageService = {
         rate: isTable ? this.getEffectiveLiterPerCm(tank, 0) : factor,
         calibration_type: isTable ? 'TABLE' : 'LINEAR',
         is_exact: true,
+        has_fraction: false,
         method_label: isTable ? 'Tabel Tera (Nol)' : 'Faktor Linear Konstan (Nol)',
         formula_name: 'Sounding Nol',
         formula_math: 'Volume = 0 L',
@@ -146,48 +204,90 @@ export const storageService = {
     if (isTable) {
       const table = this.parseSoundingTable(tank.sounding_table);
       if (table.length > 0) {
-        // PENCARIAN TITIK TERA PERSIS (TANPA INTERPOLASI / TIDAK HALU)
+        // 1. PENCARIAN TITIK TERA PERSIS (TANPA KOMA / DESIMAL .0)
         const exactIndex = table.findIndex((p) => Math.abs(p.cm - cm) < 0.0001);
         if (exactIndex !== -1) {
           const p = table[exactIndex];
-          const effectiveRate = this.getEffectiveLiterPerCm(tank, cm);
+          const ratePer01 = getPalkaRatePer01Cm(tank);
+          const effectiveRate = ratePer01 * 10;
           return {
             cm,
             volume: p.volume,
             rate: effectiveRate,
             calibration_type: 'TABLE',
             is_exact: true,
+            has_fraction: false,
+            rate_per_0_1_cm: ratePer01,
             method_label: 'Titik Tera Master Persis',
             formula_name: 'Pencocokan Master Sounding Table (Sama Persis)',
             formula_math: 'Volume = V_master(h)',
             formula_substitution: `Nilai tera tepat sama persis pada master data: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} Liter`,
             formula_compact: `Titik tera master persis: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} L`,
-            master_reference: `Titik master: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} L (Laju interval lokal = ${effectiveRate.toFixed(2)} L/cm)`,
+            master_reference: `Titik master: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} L (Nilai fraksi = ${ratePer01} L per 0.1 cm)`,
             steps: [
-              `Tinggi sounding ${cm} cm cocok persis dengan data master storage palka.`,
+              `Tinggi sounding ${cm} cm cocok persis dengan titik kalibrasi master palka.`,
               `Volume diambil langsung dari tabel kalibrasi resmi: ${p.volume.toLocaleString('id-ID')} Liter.`,
-              `Laju kenaikan interval terdekat: ${effectiveRate.toFixed(2)} Liter per cm.`,
+              `Standar nilai per 0.1 cm palka ini: ${ratePer01} Liter (${effectiveRate} L/cm).`,
             ],
           };
         }
 
-        // JIKA TIDAK ADA ANGKA PERSIS DI MASTER PALKA -> HASIL 0 LITER
+        // 2. JIKA INPUT MENGGUNAKAN KOMA / DESIMAL (DENGAN NILAI KONSISTEN PER 0.1 CM)
+        const baseCm = Math.floor(cm);
+        const fractionCm = Math.round((cm - baseCm) * 1000) / 1000;
+        const baseIndex = table.findIndex((p) => Math.abs(p.cm - baseCm) < 0.0001);
+
+        if (baseIndex !== -1 && fractionCm > 0) {
+          const basePoint = table[baseIndex];
+          const ratePer01 = getPalkaRatePer01Cm(tank);
+          const fractionUnits = Math.round((fractionCm / 0.1) * 100) / 100;
+          const fractionVol = Math.round(fractionUnits * ratePer01 * 100) / 100;
+          const totalVol = Math.round((basePoint.volume + fractionVol) * 100) / 100;
+          const effectiveRate = ratePer01 * 10;
+
+          return {
+            cm,
+            volume: totalVol,
+            rate: effectiveRate,
+            calibration_type: 'TABLE',
+            is_exact: true,
+            has_fraction: true,
+            base_cm: baseCm,
+            fraction_cm: fractionCm,
+            rate_per_0_1_cm: ratePer01,
+            method_label: `Titik Master + Fraksi Koma (${ratePer01} L/0.1cm)`,
+            formula_name: 'Master Tabel + Nilai Resmi Fraksi Koma (0.1 cm)',
+            formula_math: 'Volume = V_master(h_dasar) + [(fraksi_cm / 0.1) × Nilai_0.1cm]',
+            formula_substitution: `V(${baseCm} cm) + [(${fractionCm} / 0.1) × ${ratePer01} L] = ${basePoint.volume.toLocaleString('id-ID')} + ${fractionVol.toLocaleString('id-ID')} = ${totalVol.toLocaleString('id-ID')} Liter`,
+            formula_compact: `${basePoint.volume.toLocaleString('id-ID')} L + (${fractionCm} cm × ${effectiveRate} L/cm) = ${totalVol.toLocaleString('id-ID')} L`,
+            master_reference: `Dasar: ${baseCm} cm = ${basePoint.volume.toLocaleString('id-ID')} L & Master per 0.1 cm = ${ratePer01} L`,
+            steps: [
+              `Tinggi sounding ${cm} cm dipecah menjadi tinggi dasar ${baseCm} cm dan fraksi koma ${fractionCm} cm.`,
+              `Volume dasar ${baseCm} cm diambil dari tabel master: ${basePoint.volume.toLocaleString('id-ID')} Liter.`,
+              `Fraksi koma ${fractionCm} cm dihitung dengan standar resmi palka: ${ratePer01} Liter per 0.1 cm (${fractionUnits} × ${ratePer01} L = ${fractionVol.toLocaleString('id-ID')} Liter).`,
+              `Total Volume = ${basePoint.volume.toLocaleString('id-ID')} + ${fractionVol.toLocaleString('id-ID')} = ${totalVol.toLocaleString('id-ID')} Liter.`,
+            ],
+          };
+        }
+
+        // 3. JIKA ANGKA DASAR TIDAK ADA DI MASTER PALKA -> HASIL 0 LITER
         return {
           cm,
           volume: 0,
           rate: 0,
           calibration_type: 'TABLE',
           is_exact: false,
+          has_fraction: false,
           method_label: 'Tidak Ditemukan di Master (0 L)',
           formula_name: 'Angka cm Tidak Persis di Master Palka',
-          formula_math: 'Volume = 0 L (Wajib Sama Persis)',
-          formula_substitution: `Tinggi ${cm} cm tidak ada pada data master palka -> Volume = 0.00 Liter (Tanpa Interpolasi)`,
-          formula_compact: `${cm} cm tidak ada di master palka -> 0 L`,
-          master_reference: `Tidak ada titik master persis untuk ${cm} cm pada tabel kalibrasi palka (${tank.name || tank.code})`,
+          formula_math: 'Volume = 0 L (Di Luar Master Data)',
+          formula_substitution: `Tinggi dasar ${baseCm} cm tidak ada pada data master palka -> Volume = 0.00 Liter`,
+          formula_compact: `${cm} cm di luar rentang master palka -> 0 L`,
+          master_reference: `Tidak ada titik master untuk tinggi dasar ${baseCm} cm pada tabel kalibrasi palka (${tank.name || tank.code})`,
           steps: [
-            `Tinggi sounding ${cm} cm tidak ditemukan pada tabel tera master storage palka (${tank.name || tank.code}).`,
-            `Ketentuan: dilarang melakukan perkiraan/interpolasi di luar master data resmi (tidak halu).`,
-            `Hasil kalkulasi volume ditetapkan 0 Liter karena nilai cm harus sama persis dengan master.`,
+            `Tinggi sounding ${cm} cm memiliki nilai dasar ${baseCm} cm yang tidak ditemukan pada tabel tera master storage palka (${tank.name || tank.code}).`,
+            `Ketentuan: dilarang melakukan perkiraan di luar master data resmi.`,
+            `Hasil kalkulasi volume ditetapkan 0 Liter.`,
           ],
         };
       }
@@ -201,6 +301,7 @@ export const storageService = {
       rate: factor,
       calibration_type: 'LINEAR',
       is_exact: true,
+      has_fraction: false,
       method_label: 'Faktor Linear Konstan',
       formula_name: 'Perkalian Faktor Tera Konstan',
       formula_math: 'Volume = Tinggi Sounding (cm) × Faktor Tera (L/cm)',
@@ -224,21 +325,8 @@ export const storageService = {
     if (cm <= 0) return 0;
 
     if (tank?.calibration_type === 'TABLE' && tank?.sounding_table) {
-      const table = this.parseSoundingTable(tank.sounding_table);
-      const exactIndex = table.findIndex((p) => Math.abs(p.cm - cm) < 0.0001);
-      if (exactIndex !== -1) {
-        if (exactIndex < table.length - 1) {
-          const p1 = table[exactIndex];
-          const p2 = table[exactIndex + 1];
-          return p2.cm > p1.cm ? Math.round(((p2.volume - p1.volume) / (p2.cm - p1.cm)) * 100) / 100 : 0;
-        } else if (exactIndex > 0) {
-          const p0 = table[exactIndex - 1];
-          const p1 = table[exactIndex];
-          return p1.cm > p0.cm ? Math.round(((p1.volume - p0.volume) / (p1.cm - p0.cm)) * 100) / 100 : 0;
-        }
-        return table[0].cm > 0 ? Math.round((table[0].volume / table[0].cm) * 100) / 100 : 0;
-      }
-      return 0;
+      const ratePer01 = getPalkaRatePer01Cm(tank);
+      return ratePer01 * 10;
     }
 
     return parseFloat(tank?.liter_per_cm) || 0;
@@ -272,7 +360,29 @@ export const storageService = {
         localStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true');
       }
 
-      return parsed.sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
+      // Pastikan nilai resmi per 0.1 cm (rate_per_0_1_cm) terpasang pada seluruh palka
+      let needsSave = false;
+      const parsedWithRates = parsed.map((t) => {
+        if (t.calibration_type === 'TABLE') {
+          const expectedRate = getPalkaRatePer01Cm(t);
+          if (t.rate_per_0_1_cm !== expectedRate) {
+            needsSave = true;
+            return {
+              ...t,
+              rate_per_0_1_cm: expectedRate,
+            };
+          }
+        }
+        return t;
+      });
+
+      if (needsSave) {
+        try {
+          localStorage.setItem(STORAGE_KEYS.TANKS, JSON.stringify(parsedWithRates));
+        } catch (_) {}
+      }
+
+      return parsedWithRates.sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
     } catch (e) {
       console.error('Error reading tanks from localStorage:', e);
       return [];

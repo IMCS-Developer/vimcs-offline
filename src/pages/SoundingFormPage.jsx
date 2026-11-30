@@ -454,10 +454,17 @@ export default function SoundingFormPage({
                         <div className="flex flex-col gap-0.5">
                           {row.cm > 0 ? (
                             row.details.is_exact ? (
-                              <span className="font-mono font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded text-xs border border-emerald-200 inline-flex items-center gap-1 w-fit">
-                                <Table className="w-3 h-3" />
-                                <span>Persis Master</span>
-                              </span>
+                              row.details.has_fraction ? (
+                                <span className="font-mono font-semibold text-sky-700 bg-sky-50 px-2 py-0.5 rounded text-xs border border-sky-200 inline-flex items-center gap-1 w-fit">
+                                  <Table className="w-3 h-3" />
+                                  <span>Master + {row.details.rate_per_0_1_cm} L/0.1cm</span>
+                                </span>
+                              ) : (
+                                <span className="font-mono font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded text-xs border border-emerald-200 inline-flex items-center gap-1 w-fit">
+                                  <Table className="w-3 h-3" />
+                                  <span>Persis Master</span>
+                                </span>
+                              )
                             ) : (
                               <span className="font-mono font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded text-xs border border-rose-200 inline-flex items-center gap-1 w-fit">
                                 <span>⚠️ Tidak di Master (0 L)</span>
@@ -575,9 +582,15 @@ export default function SoundingFormPage({
                   {row.tank.calibration_type === 'TABLE' ? (
                     row.cm > 0 ? (
                       row.details.is_exact ? (
-                        <span className="text-xs font-mono font-semibold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 inline-block">
-                          Persis Master
-                        </span>
+                        row.details.has_fraction ? (
+                          <span className="text-xs font-mono font-semibold text-sky-700 bg-sky-50 px-2 py-1 rounded border border-sky-200 inline-block">
+                            Master + {row.details.rate_per_0_1_cm} L/0.1cm
+                          </span>
+                        ) : (
+                          <span className="text-xs font-mono font-semibold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 inline-block">
+                            Persis Master
+                          </span>
+                        )
                       ) : (
                         <span className="text-xs font-mono font-semibold text-rose-700 bg-rose-50 px-2 py-1 rounded border border-rose-200 inline-block">
                           ⚠️ Tidak di Master (0 L)
@@ -585,7 +598,7 @@ export default function SoundingFormPage({
                       )
                     ) : (
                       <span className="text-xs font-mono font-semibold text-purple-700 bg-purple-50 px-2 py-1 rounded border border-purple-200 inline-block">
-                        Tabel Tera
+                        Tabel Tera ({row.tank.rate_per_0_1_cm || 66} L/0.1cm)
                       </span>
                     )
                   ) : (
