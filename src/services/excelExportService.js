@@ -626,6 +626,294 @@ function buildDailyPalkaAggregationSheet(calculations = [], tanksList = []) {
   return ws;
 }
 
+/**
+ * Membangun Worksheet "Rincian Rumus Tiap Tangki" (Detail nilai per palka/tangki untuk semua sesi)
+ */
+function buildAllTankDetailsSheet(calculations = [], tanksList = []) {
+  const ws = {};
+  const merges = [];
+  let r = 0;
+  const maxCols = 14;
+
+  // Banner Judul
+  setCell(ws, r, 0, 'RINCIAN DETAIL NILAI PER PALKA / TANGKI & RUMUS PERHITUNGAN', {
+    fill: { fgColor: { rgb: COLORS.navyDark } },
+    font: { name: 'Calibri', sz: 14, bold: true, color: { rgb: COLORS.white } },
+    alignment: { horizontal: 'center', vertical: 'center' },
+  });
+  merges.push({ s: { r, c: 0 }, e: { r, c: maxCols } });
+  formatMergeRange(ws, r, 0, r, maxCols, { fill: { fgColor: { rgb: COLORS.navyDark } }, border: BORDERS.thin });
+  r++;
+
+  setCell(
+    ws,
+    r,
+    0,
+    `Detail pengukuran setiap palka/tangki dari ${calculations.length} sesi sounding lengkap dengan acuan Master Storage & substitusi rumus`,
+    {
+      fill: { fgColor: { rgb: COLORS.navyMedium } },
+      font: { name: 'Calibri', sz: 10, italic: true, color: { rgb: COLORS.skyText } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+    }
+  );
+  merges.push({ s: { r, c: 0 }, e: { r, c: maxCols } });
+  formatMergeRange(ws, r, 0, r, maxCols, { fill: { fgColor: { rgb: COLORS.navyMedium } }, border: BORDERS.thin });
+  r += 2;
+
+  const headers = [
+    { text: 'No', width: 6 },
+    { text: 'Tanggal', width: 13 },
+    { text: 'Waktu', width: 9 },
+    { text: 'Tipe', width: 12 },
+    { text: 'Shift', width: 9 },
+    { text: 'Checker', width: 18 },
+    { text: 'Kode Tangki', width: 14 },
+    { text: 'Nama Tangki / Palka', width: 22 },
+    { text: 'Metode Master', width: 20 },
+    { text: 'Sounding (cm)', width: 15 },
+    { text: 'Data Acuan Master Storage', width: 34 },
+    { text: 'Laju (L/cm)', width: 13 },
+    { text: 'Status Kesesuaian Master', width: 24 },
+    { text: 'Rumus & Substitusi Angka', width: 52 },
+    { text: 'Volume (Liter)', width: 18 },
+  ];
+
+  headers.forEach((h, cIdx) => {
+    setCell(ws, r, cIdx, h.text, {
+      fill: { fgColor: { rgb: COLORS.navyMedium } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+      border: BORDERS.header,
+    });
+  });
+  r++;
+
+  let rowNo = 1;
+  let grandTotalVol = 0;
+
+  (calculations || []).forEach((calc) => {
+    const calcType = (calc.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START';
+    const isStart = calcType === 'START';
+
+    (calc.items || []).forEach((item) => {
+      const matchedTank = tanksList.find(
+        (t) =>
+          String(t.id) === String(item.tank_id || item.tank) ||
+          (item.tank_code && t.code && t.code.toUpperCase() === item.tank_code.toUpperCase())
+      );
+
+      const details = matchedTank
+        ? storageService.getCalculationDetails(matchedTank, item.sounding_cm)
+        : {
+            cm: parseFloat(item.sounding_cm) || 0,
+            volume: parseFloat(item.volume_liters) || 0,
+            rate: parseFloat(item.liter_per_cm) || 0,
+            rate_per_0_1_cm: 66.0,
+            is_exact_match: true,
+            is_fractional: false,
+            calibration_type: 'LINEAR',
+            method_label: 'Faktor Linear Konstan',
+            master_reference: `1 cm = ${item.liter_per_cm || 0} L`,
+            formula_substitution: `${item.sounding_cm} cm × ${item.liter_per_cm || 0} L/cm = ${Number(item.volume_liters || 0).toLocaleString('id-ID')} L`,
+          };
+
+      const isTable = details.calibration_type === 'TABLE';
+      const isNoMatch = isTable && details.cm > 0 && !details.is_exact_match && !details.is_fractional;
+      const isFractional = isTable && details.is_fractional;
+
+      let statusText = 'LINEAR KONSTAN';
+      let statusBg = COLORS.grayBg;
+      let statusColor = COLORS.textMuted;
+      if (isTable) {
+        if (details.cm <= 0) {
+          statusText = 'KOSONG (0 cm)';
+        } else if (details.is_exact_match) {
+          statusText = 'COCOK PERSIS MASTER';
+          statusBg = COLORS.emeraldLight;
+          statusColor = COLORS.emeraldText;
+        } else if (isFractional) {
+          statusText = `MASTER + FRAKSI (${details.rate_per_0_1_cm || 66} L/0.1cm)`;
+          statusBg = COLORS.skyLight;
+          statusColor = COLORS.skyPrimary;
+        } else {
+          statusText = 'TIDAK ADA DI MASTER (0 L)';
+          statusBg = COLORS.redLight;
+          statusColor = COLORS.redText;
+        }
+      }
+
+      const bg = isNoMatch ? COLORS.redLight : (rowNo % 2 === 0 ? COLORS.grayBg : COLORS.white);
+      const volVal = Number(details.volume || 0);
+      grandTotalVol += volVal;
+
+      setCell(ws, r, 0, rowNo, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+      setCell(ws, r, 1, calc.calculation_date || '-', { fill: { fgColor: { rgb: bg } }, font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+      setCell(ws, r, 2, calc.calculation_time || '-', { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+      setCell(ws, r, 3, isStart ? 'START' : 'END', {
+        fill: { fgColor: { rgb: isStart ? COLORS.emeraldLight : 'FEF3C7' } },
+        font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: isStart ? COLORS.emeraldText : 'B45309' } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(ws, r, 4, `Shift ${calc.shift || 1}`, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+      setCell(ws, r, 5, calc.recorded_by || '-', { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'left', vertical: 'center' }, border: BORDERS.tableCell });
+      setCell(ws, r, 6, item.tank_code || matchedTank?.code || '-', {
+        fill: { fgColor: { rgb: bg } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.skyPrimary } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(ws, r, 7, matchedTank?.name || item.tank_name || item.tank_code || '-', {
+        fill: { fgColor: { rgb: bg } },
+        alignment: { horizontal: 'left', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(ws, r, 8, details.method_label || '-', {
+        fill: { fgColor: { rgb: bg } },
+        font: { name: 'Calibri', sz: 9, color: { rgb: COLORS.textDark } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(ws, r, 9, Number(details.cm || 0), {
+        fill: { fgColor: { rgb: bg } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.tableCell,
+        numFmt: '#,##0.0',
+      });
+      setCell(ws, r, 10, details.master_reference || '-', {
+        fill: { fgColor: { rgb: bg } },
+        font: { name: 'Calibri', sz: 9, color: { rgb: COLORS.textMuted } },
+        alignment: { horizontal: 'left', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(ws, r, 11, Number(details.rate || 0), {
+        fill: { fgColor: { rgb: bg } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.tableCell,
+        numFmt: '#,##0.00',
+      });
+      setCell(ws, r, 12, statusText, {
+        fill: { fgColor: { rgb: statusBg } },
+        font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: statusColor } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(ws, r, 13, details.formula_substitution || '-', {
+        fill: { fgColor: { rgb: bg } },
+        font: { name: 'Calibri', sz: 9, color: { rgb: isNoMatch ? COLORS.redText : COLORS.textDark } },
+        alignment: { horizontal: 'left', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(ws, r, 14, volVal, {
+        fill: { fgColor: { rgb: isNoMatch ? COLORS.redLight : COLORS.emeraldLight } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: isNoMatch ? COLORS.redText : COLORS.emeraldText } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.tableCell,
+        numFmt: '#,##0.00',
+      });
+
+      rowNo++;
+      r++;
+    });
+  });
+
+  // Baris Total
+  setCell(ws, r, 0, 'TOTAL AKUMULASI VOLUME SELURUH ITEM TANGKI / PALKA', {
+    fill: { fgColor: { rgb: COLORS.emeraldHeader } },
+    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+    alignment: { horizontal: 'right', vertical: 'center' },
+    border: BORDERS.total,
+  });
+  merges.push({ s: { r, c: 0 }, e: { r, c: 13 } });
+  formatMergeRange(ws, r, 0, r, 13, { fill: { fgColor: { rgb: COLORS.emeraldHeader } }, border: BORDERS.total });
+  setCell(ws, r, 14, Math.round(grandTotalVol * 100) / 100, {
+    fill: { fgColor: { rgb: COLORS.emeraldDark } },
+    font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: COLORS.white } },
+    alignment: { horizontal: 'right', vertical: 'center' },
+    border: BORDERS.total,
+    numFmt: '#,##0.00',
+  });
+  r++;
+
+  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r, c: maxCols } });
+  ws['!merges'] = merges;
+  ws['!cols'] = headers.map((h) => ({ wch: h.width }));
+  return ws;
+}
+
+/**
+ * Membangun Worksheet "Referensi Master Storage" (Daftar Master Tangki & Palka)
+ */
+function buildMasterReferenceSheet(tanksList = []) {
+  const wsMaster = {};
+  const mergesMaster = [];
+  let mr = 0;
+
+  setCell(wsMaster, mr, 0, 'REFERENSI MASTER DATA STORAGE & KALIBRASI TANGKI', {
+    fill: { fgColor: { rgb: COLORS.navyDark } },
+    font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: COLORS.white } },
+    alignment: { horizontal: 'center', vertical: 'center' },
+  });
+  mergesMaster.push({ s: { r: mr, c: 0 }, e: { r: mr, c: 8 } });
+  formatMergeRange(wsMaster, mr, 0, mr, 8, { fill: { fgColor: { rgb: COLORS.navyDark } }, border: BORDERS.thin });
+  mr += 2;
+
+  const masterHeaders = [
+    { text: 'No', width: 6 },
+    { text: 'Kode Tangki', width: 16 },
+    { text: 'Nama Tangki / Palka', width: 26 },
+    { text: 'Metode Kalibrasi', width: 22 },
+    { text: 'Faktor Tera / Rate 0.1cm', width: 24 },
+    { text: 'Kapasitas (Liter)', width: 18 },
+    { text: 'Status', width: 12 },
+    { text: 'Rentang Titik Tera Master (cm s/d Liter)', width: 38 },
+    { text: 'Spesifikasi & Catatan', width: 32 },
+  ];
+
+  masterHeaders.forEach((h, cIdx) => {
+    setCell(wsMaster, mr, cIdx, h.text, {
+      fill: { fgColor: { rgb: COLORS.navyMedium } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+      border: BORDERS.header,
+    });
+  });
+  mr++;
+
+  tanksList.forEach((tank, idx) => {
+    const isAlt = idx % 2 === 1;
+    const isTable = tank.calibration_type === 'TABLE' && Array.isArray(tank.sounding_table) && tank.sounding_table.length > 0;
+    let rangeText = 'Faktor Tetap (Seluruh Tinggi)';
+    if (isTable) {
+      const sorted = storageService.parseSoundingTable(tank.sounding_table);
+      const pFirst = sorted[0];
+      const pLast = sorted[sorted.length - 1];
+      rangeText = `${pFirst.cm} cm (${pFirst.volume.toLocaleString('id-ID')} L) s/d ${pLast.cm} cm (${pLast.volume.toLocaleString('id-ID')} L) [${sorted.length} Titik Persis]`;
+    }
+
+    const rateDisplay = isTable
+      ? `${tank.rate_per_0_1_cm || 66} L / 0.1 cm`
+      : `${Number(tank.liter_per_cm || 0)} L / cm`;
+
+    setCell(wsMaster, mr, 0, idx + 1, { fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+    setCell(wsMaster, mr, 1, tank.code || '-', { fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } }, font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.skyPrimary } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+    setCell(wsMaster, mr, 2, tank.name || '-', { fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } }, alignment: { horizontal: 'left', vertical: 'center' }, border: BORDERS.tableCell });
+    setCell(wsMaster, mr, 3, isTable ? 'Tabel Tera (Palka Kapal)' : 'Faktor Linear (Jetty)', { fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } }, font: { name: 'Calibri', sz: 10, bold: isTable, color: { rgb: isTable ? '6B21A8' : COLORS.textDark } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+    setCell(wsMaster, mr, 4, rateDisplay, { fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+    setCell(wsMaster, mr, 5, Number(tank.capacity_liters || 0), { fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } }, alignment: { horizontal: 'right', vertical: 'center' }, border: BORDERS.tableCell, numFmt: '#,##0' });
+    setCell(wsMaster, mr, 6, tank.is_active ? 'Aktif' : 'Nonaktif', { fill: { fgColor: { rgb: tank.is_active ? COLORS.emeraldLight : COLORS.grayLabelBg } }, font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: tank.is_active ? COLORS.emeraldText : COLORS.textMuted } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+    setCell(wsMaster, mr, 7, rangeText, { fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } }, font: { name: 'Calibri', sz: 9, color: { rgb: COLORS.textDark } }, alignment: { horizontal: 'left', vertical: 'center' }, border: BORDERS.tableCell });
+    setCell(wsMaster, mr, 8, tank.notes || '-', { fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } }, font: { name: 'Calibri', sz: 9, italic: !tank.notes, color: { rgb: COLORS.textMuted } }, alignment: { horizontal: 'left', vertical: 'center' }, border: BORDERS.tableCell });
+    mr++;
+  });
+
+  wsMaster['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: mr, c: 8 } });
+  wsMaster['!merges'] = mergesMaster;
+  wsMaster['!cols'] = masterHeaders.map((h) => ({ wch: h.width }));
+  return wsMaster;
+}
+
 export const excelExportService = {
   /**
    * Export 1 Sesi Sounding dengan Border Warna Judul, Span, Tipe START/END, Selisih END Kemarin vs START Hari Ini,
@@ -1724,6 +2012,18 @@ export const excelExportService = {
     // ==========================================
     const wsAgg = buildDailyPalkaAggregationSheet(calculations, tanksList);
     XLSX.utils.book_append_sheet(wb, wsAgg, 'Agregasi Per Tanggal');
+
+    // ==========================================
+    // SHEET 4: RINCIAN RUMUS TIAP TANGKI / PALKA (DETAIL PER SESI)
+    // ==========================================
+    const wsAllDetails = buildAllTankDetailsSheet(calculations, tanksList);
+    XLSX.utils.book_append_sheet(wb, wsAllDetails, 'Rincian Rumus Tiap Tangki');
+
+    // ==========================================
+    // SHEET 5: REFERENSI MASTER STORAGE
+    // ==========================================
+    const wsMasterRef = buildMasterReferenceSheet(tanksList);
+    XLSX.utils.book_append_sheet(wb, wsMasterRef, 'Referensi Master Storage');
 
     // Trigger Download
     const fileName = `VIMCS_Rekap_Kalkulasi_Sounding_${new Date().toISOString().split('T')[0]}.xlsx`;
