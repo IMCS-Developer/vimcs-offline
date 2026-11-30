@@ -102,6 +102,31 @@ const PALKA_COLUMNS = [
   { code: 'PALKA-08', label: 'Palka 08' },
 ];
 
+/**
+ * Mengurutkan daftar kalkulasi secara kronologis untuk Excel:
+ * 1. Tanggal (ASC: terlama -> terbaru)
+ * 2. Tipe Sounding pada tanggal tersebut: START lebih dulu, lalu END
+ * 3. Waktu (ASC), lalu Shift (ASC), lalu created_at (ASC)
+ */
+function sortCalculationsChronologically(calculations = []) {
+  return [...(calculations || [])].sort((a, b) => {
+    const dateCmp = String(a?.calculation_date || '').localeCompare(String(b?.calculation_date || ''));
+    if (dateCmp !== 0) return dateCmp;
+
+    const typeRank = (c) => ((c?.sounding_type || 'START').toUpperCase() === 'END' ? 1 : 0);
+    const typeCmp = typeRank(a) - typeRank(b);
+    if (typeCmp !== 0) return typeCmp;
+
+    const timeCmp = String(a?.calculation_time || '').localeCompare(String(b?.calculation_time || ''));
+    if (timeCmp !== 0) return timeCmp;
+
+    const shiftCmp = (Number(a?.shift) || 0) - (Number(b?.shift) || 0);
+    if (shiftCmp !== 0) return shiftCmp;
+
+    return String(a?.created_at || '').localeCompare(String(b?.created_at || ''));
+  });
+}
+
 function normalizePalkaCode(item, tanksList = []) {
   let code = String(item?.tank_code || '').toUpperCase().trim();
   if (!code && (item?.tank_id || item?.tank)) {
@@ -690,8 +715,9 @@ function buildAllTankDetailsSheet(calculations = [], tanksList = []) {
 
   let rowNo = 1;
   let grandTotalVol = 0;
+  const sortedCalcs = sortCalculationsChronologically(calculations);
 
-  (calculations || []).forEach((calc) => {
+  sortedCalcs.forEach((calc) => {
     const calcType = (calc.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START';
     const isStart = calcType === 'START';
 
@@ -1703,6 +1729,7 @@ export const excelExportService = {
   exportMultipleCalculations(calculations = [], allTanks = []) {
     if (!calculations || calculations.length === 0) return;
 
+    const sortedCalculations = sortCalculationsChronologically(calculations);
     const tanksList = allTanks.length > 0 ? allTanks : storageService.getTanks();
     const wb = XLSX.utils.book_new();
 
@@ -1762,9 +1789,9 @@ export const excelExportService = {
     let grandLiters = 0;
     const varianceList = [];
     const allStoredCalcs = storageService.getCalculations();
-    const lookupCalcs = allStoredCalcs.length >= calculations.length ? allStoredCalcs : calculations;
+    const lookupCalcs = allStoredCalcs.length >= sortedCalculations.length ? allStoredCalcs : sortedCalculations;
 
-    calculations.forEach((calc, idx) => {
+    sortedCalculations.forEach((calc, idx) => {
       const isAlt = idx % 2 === 1;
       const totLit = Number(calc.total_liters || 0);
       grandLiters += totLit;
