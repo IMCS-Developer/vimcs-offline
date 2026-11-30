@@ -575,6 +575,7 @@ export const storageService = {
         data.calculation_time ||
         now.toTimeString().split(' ')[0].substring(0, 5),
       shift: parseInt(data.shift, 10) || 1,
+      sounding_type: (data.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START',
       recorded_by: data.recorded_by || 'Operator',
       notes: data.notes || '',
       items: calculatedItems,
@@ -648,6 +649,228 @@ export const storageService = {
     } catch (e) {
       console.error('Error updating sync status:', e);
     }
+  },
+
+  /**
+   * Merge data transaksi kalkulasi yang ditarik dari Server ke LocalStorage (Sinkronisasi 2 Arah: Server -> Client).
+   * - Record lokal yang berstatus 'pending_sync' TIDAK ditimpa agar perubahan offline aman.
+   * - Record dari server yang belum ada di lokal akan ditambahkan dengan status 'synced'.
+   * - Record yang sudah ada di lokal (status 'synced') akan diperbarui dari server.
+   */
+  mergeServerCalculations(serverRecords = []) {
+    if (!Array.isArray(serverRecords)) {
+      return { added: 0, updated: 0, total: this.getCalculations().length };
+    }
+
+    const localCalcs = this.getCalculations();
+    const localByServerId = new Map();
+    localCalcs.forEach((c, idx) => {
+      if (c.server_id !== null && c.server_id !== undefined) {
+        localByServerId.set(Number(c.server_id), { record: c, index: idx });
+      }
+    });
+
+    const merged = [...localCalcs];
+    let added = 0;
+    let updated = 0;
+
+    serverRecords.forEach((srv) => {
+      if (!srv || srv.id === null || srv.id === undefined) return;
+      const srvIdNum = Number(srv.id);
+      const normalizedType = (srv.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START';
+
+      const normalizedItems = (srv.items || []).map((item) => ({
+        id: item.id,
+        tank_id: item.tank_id ?? item.tank ?? null,
+        tank: item.tank ?? item.tank_id ?? null,
+        tank_code: item.tank_code || '',
+        tank_name: item.tank_name || '',
+        sounding_cm: parseFloat(item.sounding_cm) || 0,
+        liter_per_cm: parseFloat(item.liter_per_cm) || 0,
+        rate_per_0_1_cm: item.rate_per_0_1_cm != null ? parseFloat(item.rate_per_0_1_cm) : undefined,
+        volume_liters: parseFloat(item.volume_liters) || 0,
+        notes: item.notes || '',
+      }));
+
+      const existing = localByServerId.get(srvIdNum);
+
+      if (existing) {
+        // Jangan timpa record lokal yang masih pending_sync
+        if (existing.record.sync_status === 'pending_sync') {
+          return;
+        }
+        merged[existing.index] = {
+          ...existing.record,
+          calculation_date: srv.calculation_date || existing.record.calculation_date,
+          calculation_time: srv.calculation_time || existing.record.calculation_time || '06:00',
+          shift: parseInt(srv.shift, 10) || 1,
+          sounding_type: normalizedType,
+          recorded_by: srv.recorded_by || '',
+          notes: srv.notes || '',
+          items: normalizedItems,
+          total_sounding_cm: parseFloat(srv.total_sounding_cm) || 0,
+          total_liters: parseFloat(srv.total_liters) || 0,
+          sounding_summary: srv.sounding_summary || '',
+          sync_status: 'synced',
+          server_id: srvIdNum,
+          created_at: srv.created_at || existing.record.created_at,
+          updated_at: srv.updated_at || new Date().toISOString(),
+          synced_at: new Date().toISOString(),
+        };
+        updated++;
+      } else {
+        merged.push({
+          id: `srv_${srvIdNum}`,
+          server_id: srvIdNum,
+          calculation_date: srv.calculation_date,
+          calculation_time: srv.calculation_time || '06:00',
+          shift: parseInt(srv.shift, 10) || 1,
+          sounding_type: normalizedType,
+          recorded_by: srv.recorded_by || '',
+          notes: srv.notes || '',
+          items: normalizedItems,
+          total_sounding_cm: parseFloat(srv.total_sounding_cm) || 0,
+          total_liters: parseFloat(srv.total_liters) || 0,
+          sounding_summary: srv.sounding_summary || '',
+          sync_status: 'synced',
+          created_at: srv.created_at || new Date().toISOString(),
+          updated_at: srv.updated_at || new Date().toISOString(),
+          synced_at: new Date().toISOString(),
+        });
+        added++;
+      }
+    });
+
+    // Urutkan terbaru di atas berdasarkan tanggal DESC, lalu waktu DESC, lalu created_at DESC
+    merged.sort((a, b) => {
+      const dateCmp = String(b.calculation_date || '').localeCompare(String(a.calculation_date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      const timeCmp = String(b.calculation_time || '').localeCompare(String(a.calculation_time || ''));
+      if (timeCmp !== 0) return timeCmp;
+      return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    });
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.CALCULATIONS, JSON.stringify(merged));
+      window.dispatchEvent(new Event('vimcs:calculations-changed'));
+    } catch (e) {
+      console.error('Error merging server calculations:', e);
+    }
+
+    return { added, updated, total: merged.length };
+  },
+
+  /**
+   * Menghitung tanggal kemarin (YYYY-MM-DD) secara aman tanpa pergeseran timezone
+   */
+  getPreviousDateString(dateStr) {
+    if (!dateStr || typeof dateStr !== 'string') return null;
+    const parts = dateStr.split('-').map((p) => parseInt(p, 10));
+    if (parts.length !== 3 || parts.some(isNaN)) return null;
+    const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] - 1));
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  },
+
+  /**
+   * Menghitung selisih (Variance) antara Sounding START hari ini dengan Sounding END dari tanggal kemarin.
+   * Mengembalikan null jika record bukan START atau tidak ada record END di tanggal kemarin.
+   */
+  getCrossDayVariance(startCalc, allCalculations = []) {
+    if (!startCalc) return null;
+    const type = (startCalc.sounding_type || 'START').toUpperCase();
+    if (type !== 'START') return null;
+
+    const prevDate = this.getPreviousDateString(startCalc.calculation_date);
+    if (!prevDate) return null;
+
+    const list = Array.isArray(allCalculations) && allCalculations.length > 0
+      ? allCalculations
+      : this.getCalculations();
+
+    // Cari seluruh record END pada tanggal kemarin
+    const yesterdayEnds = list.filter(
+      (c) =>
+        c.id !== startCalc.id &&
+        c.calculation_date === prevDate &&
+        (c.sounding_type || 'START').toUpperCase() === 'END'
+    );
+
+    if (yesterdayEnds.length === 0) return null;
+
+    // Jika ada lebih dari satu END kemarin, ambil yang paling akhir (waktu / shift / created_at terbaru)
+    yesterdayEnds.sort((a, b) => {
+      const timeCmp = String(b.calculation_time || '').localeCompare(String(a.calculation_time || ''));
+      if (timeCmp !== 0) return timeCmp;
+      if ((b.shift || 0) !== (a.shift || 0)) return (b.shift || 0) - (a.shift || 0);
+      return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    });
+
+    const prevEnd = yesterdayEnds[0];
+    const startTotalLiters = Number(startCalc.total_liters || 0);
+    const prevEndTotalLiters = Number(prevEnd.total_liters || 0);
+    const startTotalCm = Number(startCalc.total_sounding_cm || 0);
+    const prevEndTotalCm = Number(prevEnd.total_sounding_cm || 0);
+
+    const diffLiters = Math.round((startTotalLiters - prevEndTotalLiters) * 100) / 100;
+    const diffCm = Math.round((startTotalCm - prevEndTotalCm) * 100) / 100;
+
+    // Rincian selisih per tangki / palka
+    const prevMap = new Map();
+    (prevEnd.items || []).forEach((it) => {
+      const key = (it.tank_code || String(it.tank_id || it.tank || '')).toUpperCase();
+      if (key) prevMap.set(key, it);
+    });
+
+    const startMap = new Map();
+    (startCalc.items || []).forEach((it) => {
+      const key = (it.tank_code || String(it.tank_id || it.tank || '')).toUpperCase();
+      if (key) startMap.set(key, it);
+    });
+
+    const allKeys = Array.from(new Set([...prevMap.keys(), ...startMap.keys()]));
+    const itemVariances = allKeys.map((key) => {
+      const pItem = prevMap.get(key);
+      const sItem = startMap.get(key);
+      const prevCm = Number(pItem?.sounding_cm || 0);
+      const startCm = Number(sItem?.sounding_cm || 0);
+      const prevVol = Number(pItem?.volume_liters || 0);
+      const startVol = Number(sItem?.volume_liters || 0);
+      const dCm = Math.round((startCm - prevCm) * 100) / 100;
+      const dVol = Math.round((startVol - prevVol) * 100) / 100;
+      return {
+        tank_code: sItem?.tank_code || pItem?.tank_code || key,
+        tank_name: sItem?.tank_name || pItem?.tank_name || key,
+        prevCm,
+        startCm,
+        diffCm: dCm,
+        prevVol,
+        startVol,
+        diffVol: dVol,
+        isDifferent: Math.abs(dVol) > 0.01 || Math.abs(dCm) > 0.01,
+      };
+    });
+
+    const hasDiscrepancy =
+      Math.abs(diffLiters) > 0.01 ||
+      Math.abs(diffCm) > 0.01 ||
+      itemVariances.some((iv) => iv.isDifferent);
+
+    return {
+      prevDate,
+      prevEnd,
+      startCalc,
+      prevEndTotalCm,
+      startTotalCm,
+      diffCm,
+      prevEndTotalLiters,
+      startTotalLiters,
+      diffLiters,
+      hasDiscrepancy,
+      itemVariances,
+    };
   },
 
   // ==========================================

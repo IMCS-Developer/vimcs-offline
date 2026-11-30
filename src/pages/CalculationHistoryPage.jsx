@@ -15,6 +15,7 @@ import {
   Calculator,
   ChevronDown,
   ChevronUp,
+  AlertTriangle,
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
 import { excelExportService } from '../services/excelExportService';
@@ -29,6 +30,7 @@ export default function CalculationHistoryPage({
 }) {
   const [search, setSearch] = useState('');
   const [shiftFilter, setShiftFilter] = useState('ALL');
+  const [typeFilter, setTypeFilter] = useState('ALL');
   const [syncFilter, setSyncFilter] = useState('ALL');
   const [selectedCalc, setSelectedCalc] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
@@ -47,6 +49,10 @@ export default function CalculationHistoryPage({
     if (shiftFilter !== 'ALL' && calc.shift.toString() !== shiftFilter) {
       return false;
     }
+    const calcType = (calc.sounding_type || 'START').toUpperCase();
+    if (typeFilter !== 'ALL' && calcType !== typeFilter) {
+      return false;
+    }
     if (syncFilter !== 'ALL' && calc.sync_status !== syncFilter) {
       return false;
     }
@@ -56,7 +62,8 @@ export default function CalculationHistoryPage({
       const matchNotes = (calc.notes || '').toLowerCase().includes(q);
       const matchSummary = (calc.sounding_summary || '').toLowerCase().includes(q);
       const matchDate = (calc.calculation_date || '').includes(q);
-      if (!matchChecker && !matchNotes && !matchSummary && !matchDate) {
+      const matchType = calcType.toLowerCase().includes(q);
+      if (!matchChecker && !matchNotes && !matchSummary && !matchDate && !matchType) {
         return false;
       }
     }
@@ -64,6 +71,11 @@ export default function CalculationHistoryPage({
   });
 
   const pendingList = calculations.filter((c) => c.sync_status === 'pending_sync');
+
+  // Hitung variance untuk modal detail yang sedang dibuka
+  const selectedVariance = selectedCalc
+    ? storageService.getCrossDayVariance(selectedCalc, calculations)
+    : null;
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto w-full overflow-x-hidden">
@@ -96,16 +108,23 @@ export default function CalculationHistoryPage({
             </button>
           )}
 
-          {pendingList.length > 0 && (
-            <button
-              onClick={onSyncAll}
-              disabled={isSyncing}
-              className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>Sync {pendingList.length} Offline</span>
-            </button>
-          )}
+          <button
+            onClick={onSyncAll}
+            disabled={isSyncing}
+            className={`px-3.5 py-2 text-white font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50 ${
+              pendingList.length > 0
+                ? 'bg-amber-500 hover:bg-amber-600'
+                : 'bg-sky-600 hover:bg-sky-700'
+            }`}
+            title="Sinkronisasi 2 arah: kirim data offline ke server dan tarik data terbaru dari server"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>
+              {pendingList.length > 0
+                ? `Sync 2 Arah (${pendingList.length} Offline)`
+                : 'Sync 2 Arah (Server ↔ Client)'}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -115,14 +134,25 @@ export default function CalculationHistoryPage({
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
-            placeholder="Cari tanggal, checker, catatan, atau tangki..."
+            placeholder="Cari tanggal, START/END, checker, catatan, atau tangki..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full text-xs sm:text-sm pl-9 pr-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20 bg-slate-50/50"
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full md:w-auto">
+        <div className="flex items-center gap-2 w-full md:w-auto flex-wrap sm:flex-nowrap">
+          {/* Filter Tipe Sounding */}
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="text-xs sm:text-sm px-3 py-2 border border-slate-200 rounded-lg bg-slate-50/50 font-medium flex-1 md:flex-initial"
+          >
+            <option value="ALL">Semua Tipe</option>
+            <option value="START">START (Sebelum)</option>
+            <option value="END">END (Setelah)</option>
+          </select>
+
           {/* Filter Shift */}
           <select
             value={shiftFilter}
@@ -154,9 +184,9 @@ export default function CalculationHistoryPage({
             <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 uppercase tracking-wider text-xs">
               <tr>
                 <th className="py-3 px-4">Tanggal & Waktu</th>
-                <th className="py-3 px-3">Shift</th>
+                <th className="py-3 px-3">Tipe & Shift</th>
                 <th className="py-3 px-3">Checker</th>
-                <th className="py-3 px-3">Ringkasan Sounding Tangki</th>
+                <th className="py-3 px-3">Ringkasan Sounding & Selisih</th>
                 <th className="py-3 px-3 text-right">Total (cm)</th>
                 <th className="py-3 px-3 text-right">Akumulasi Liter</th>
                 <th className="py-3 px-3 text-center">Status Sync</th>
@@ -171,7 +201,10 @@ export default function CalculationHistoryPage({
                   </td>
                 </tr>
               ) : (
-                filtered.map((calc) => (
+                filtered.map((calc) => {
+                  const calcType = (calc.sounding_type || 'START').toUpperCase();
+                  const variance = storageService.getCrossDayVariance(calc, calculations);
+                  return (
                   <tr key={calc.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="py-3 px-4">
                       <div className="font-semibold text-slate-800 text-xs">
@@ -183,26 +216,61 @@ export default function CalculationHistoryPage({
                     </td>
 
                     <td className="py-3 px-3">
-                      <span
-                        className={`font-semibold text-xs px-2 py-0.5 rounded-full ${
-                          calc.shift === 1
-                            ? 'bg-sky-100 text-sky-800'
-                            : 'bg-purple-100 text-purple-800'
-                        }`}
-                      >
-                        Shift {calc.shift}
-                      </span>
+                      <div className="flex flex-col items-start gap-1">
+                        <span
+                          className={`font-bold text-[11px] px-2 py-0.5 rounded-full ${
+                            calcType === 'START'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {calcType === 'START' ? 'START (Awal)' : 'END (Akhir)'}
+                        </span>
+                        <span
+                          className={`font-semibold text-[11px] px-2 py-0.5 rounded-full ${
+                            calc.shift === 1
+                              ? 'bg-sky-100 text-sky-800'
+                              : 'bg-purple-100 text-purple-800'
+                          }`}
+                        >
+                          Shift {calc.shift}
+                        </span>
+                      </div>
                     </td>
 
                     <td className="py-3 px-3 font-medium text-slate-700">
                       {calc.recorded_by || '-'}
                     </td>
 
-                    <td
-                      className="py-3 px-3 font-mono text-xs text-slate-600 max-w-xs truncate"
-                      title={calc.sounding_summary}
-                    >
-                      {calc.sounding_summary || '-'}
+                    <td className="py-3 px-3 max-w-xs">
+                      <div
+                        className="font-mono text-xs text-slate-600 truncate"
+                        title={calc.sounding_summary}
+                      >
+                        {calc.sounding_summary || '-'}
+                      </div>
+                      {variance && (
+                        <div className="mt-1">
+                          {variance.hasDiscrepancy ? (
+                            <span
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 bg-red-50 px-2 py-0.5 rounded border border-red-200"
+                              title={`END Kemarin (${variance.prevDate}): ${variance.prevEndTotalLiters.toLocaleString('id-ID')} L vs START Hari Ini: ${variance.startTotalLiters.toLocaleString('id-ID')} L`}
+                            >
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>
+                                Selisih vs END {variance.prevDate}:{' '}
+                                {variance.diffLiters > 0 ? '+' : ''}
+                                {variance.diffLiters.toLocaleString('id-ID')} L
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              <span>Sesuai END {variance.prevDate} (0 L)</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     <td className="py-3 px-3 font-mono text-right font-medium text-slate-700">
@@ -243,7 +311,7 @@ export default function CalculationHistoryPage({
 
                         {/* Tombol Export Excel */}
                         <button
-                          onClick={() => excelExportService.exportSingleCalculation(calc, tanks)}
+                          onClick={() => excelExportService.exportSingleCalculation(calc, tanks, calculations)}
                           className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded"
                           title="Export Sesi Ini ke Excel (.xlsx)"
                         >
@@ -270,7 +338,8 @@ export default function CalculationHistoryPage({
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -284,19 +353,31 @@ export default function CalculationHistoryPage({
             Tidak ada rekaman sounding yang cocok.
           </div>
         ) : (
-          filtered.map((calc) => (
+          filtered.map((calc) => {
+            const calcType = (calc.sounding_type || 'START').toUpperCase();
+            const variance = storageService.getCrossDayVariance(calc, calculations);
+            return (
             <div
               key={calc.id}
               className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-semibold text-xs text-slate-900">
                       {calc.calculation_date}
                     </span>
                     <span
-                      className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                        calcType === 'START'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {calcType === 'START' ? 'START' : 'END'}
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
                         calc.shift === 1
                           ? 'bg-sky-100 text-sky-800'
                           : 'bg-purple-100 text-purple-800'
@@ -324,6 +405,34 @@ export default function CalculationHistoryPage({
                   )}
                 </div>
               </div>
+
+              {/* Badge Selisih END Kemarin vs START Hari Ini (Mobile) */}
+              {variance && (
+                <div
+                  className={`p-2 rounded-lg text-xs border flex items-center justify-between gap-2 ${
+                    variance.hasDiscrepancy
+                      ? 'bg-red-50 border-red-200 text-red-800'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    {variance.hasDiscrepancy ? (
+                      <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    )}
+                    <span>
+                      {variance.hasDiscrepancy
+                        ? `Selisih vs END ${variance.prevDate}`
+                        : `Sesuai END ${variance.prevDate}`}
+                    </span>
+                  </div>
+                  <span className="font-mono font-bold">
+                    {variance.diffLiters > 0 ? '+' : ''}
+                    {variance.diffLiters.toLocaleString('id-ID')} L
+                  </span>
+                </div>
+              )}
 
               {/* Rincian Ringkasan */}
               <div className="p-2.5 bg-slate-50 rounded-lg text-xs font-mono text-slate-700 border border-slate-100 break-words">
@@ -365,7 +474,7 @@ export default function CalculationHistoryPage({
                 </button>
 
                 <button
-                  onClick={() => excelExportService.exportSingleCalculation(calc, tanks)}
+                  onClick={() => excelExportService.exportSingleCalculation(calc, tanks, calculations)}
                   className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded flex items-center gap-1"
                   title="Export Excel"
                 >
@@ -390,7 +499,8 @@ export default function CalculationHistoryPage({
                 </button>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -418,7 +528,7 @@ export default function CalculationHistoryPage({
               <div className="flex items-center gap-2">
                 {/* Tombol Export Excel di Header Modal */}
                 <button
-                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks)}
+                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks, calculations)}
                   className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-all"
                   title="Unduh laporan ini dalam format Excel (.xlsx)"
                 >
@@ -438,7 +548,7 @@ export default function CalculationHistoryPage({
             {/* Modal Body (Scrollable) */}
             <div className="overflow-y-auto flex-1 p-4 sm:p-6 space-y-4">
               {/* Sesi info */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 p-3 sm:p-3.5 rounded-xl border border-slate-200/70">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs bg-slate-50 p-3 sm:p-3.5 rounded-xl border border-slate-200/70">
                 <div>
                   <span className="text-slate-400 block text-[11px]">Tanggal Sounding:</span>
                   <strong className="text-slate-800 font-medium">{selectedCalc.calculation_date}</strong>
@@ -446,6 +556,20 @@ export default function CalculationHistoryPage({
                 <div>
                   <span className="text-slate-400 block text-[11px]">Waktu:</span>
                   <strong className="text-slate-800 font-medium">{selectedCalc.calculation_time || '-'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Tipe Sounding:</span>
+                  <strong
+                    className={`font-bold ${
+                      (selectedCalc.sounding_type || 'START').toUpperCase() === 'START'
+                        ? 'text-emerald-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {(selectedCalc.sounding_type || 'START').toUpperCase() === 'START'
+                      ? 'START (Sebelum)'
+                      : 'END (Setelah)'}
+                  </strong>
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[11px]">Shift Kerja:</span>
@@ -456,6 +580,98 @@ export default function CalculationHistoryPage({
                   <strong className="text-slate-800 font-medium">{selectedCalc.recorded_by || '-'}</strong>
                 </div>
               </div>
+
+              {/* Panel Analisa Selisih END Kemarin vs START Hari Ini */}
+              {selectedVariance && (
+                <div
+                  className={`rounded-xl border p-3.5 space-y-2.5 ${
+                    selectedVariance.hasDiscrepancy
+                      ? 'bg-red-50/80 border-red-200'
+                      : 'bg-emerald-50/80 border-emerald-200'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      {selectedVariance.hasDiscrepancy ? (
+                        <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      )}
+                      <div>
+                        <h4
+                          className={`text-xs font-bold uppercase tracking-wider ${
+                            selectedVariance.hasDiscrepancy ? 'text-red-800' : 'text-emerald-800'
+                          }`}
+                        >
+                          {selectedVariance.hasDiscrepancy
+                            ? `Perbedaan Terdeteksi: END Kemarin (${selectedVariance.prevDate}) vs START Hari Ini`
+                            : `Sesuai Persis: END Kemarin (${selectedVariance.prevDate}) vs START Hari Ini`}
+                        </h4>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          END Kemarin ({selectedVariance.prevEnd.calculation_time || '-'}):{' '}
+                          <strong>{selectedVariance.prevEndTotalLiters.toLocaleString('id-ID')} L</strong>{' '}
+                          ({selectedVariance.prevEndTotalCm} cm) → START Hari Ini:{' '}
+                          <strong>{selectedVariance.startTotalLiters.toLocaleString('id-ID')} L</strong>{' '}
+                          ({selectedVariance.startTotalCm} cm)
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-3 py-1 rounded-lg font-mono font-bold text-xs shrink-0 self-start sm:self-center ${
+                        selectedVariance.hasDiscrepancy
+                          ? 'bg-red-600 text-white'
+                          : 'bg-emerald-600 text-white'
+                      }`}
+                    >
+                      Selisih: {selectedVariance.diffLiters > 0 ? '+' : ''}
+                      {selectedVariance.diffLiters.toLocaleString('id-ID')} L
+                    </span>
+                  </div>
+
+                  {/* Tabel rincian selisih per tangki */}
+                  {selectedVariance.itemVariances.length > 0 && (
+                    <div className="overflow-x-auto bg-white rounded-lg border border-slate-200">
+                      <table className="w-full text-[11px] text-left">
+                        <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                          <tr>
+                            <th className="py-1.5 px-2.5">Tangki / Palka</th>
+                            <th className="py-1.5 px-2 text-right">END Kemarin</th>
+                            <th className="py-1.5 px-2 text-right">START Hari Ini</th>
+                            <th className="py-1.5 px-2.5 text-right">Selisih (cm / L)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {selectedVariance.itemVariances.map((iv) => (
+                            <tr
+                              key={iv.tank_code}
+                              className={iv.isDifferent ? 'bg-red-50/50' : ''}
+                            >
+                              <td className="py-1.5 px-2.5 font-semibold text-slate-800">
+                                {iv.tank_code}
+                              </td>
+                              <td className="py-1.5 px-2 text-right font-mono text-slate-600">
+                                {iv.prevCm} cm ({iv.prevVol.toLocaleString('id-ID')} L)
+                              </td>
+                              <td className="py-1.5 px-2 text-right font-mono text-slate-800 font-medium">
+                                {iv.startCm} cm ({iv.startVol.toLocaleString('id-ID')} L)
+                              </td>
+                              <td
+                                className={`py-1.5 px-2.5 text-right font-mono font-bold ${
+                                  iv.isDifferent ? 'text-red-600' : 'text-emerald-600'
+                                }`}
+                              >
+                                {iv.diffCm > 0 ? '+' : ''}
+                                {iv.diffCm} cm ({iv.diffVol > 0 ? '+' : ''}
+                                {iv.diffVol.toLocaleString('id-ID')} L)
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Total Highlight Bar */}
               <div className="p-4 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-xl shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -675,7 +891,7 @@ export default function CalculationHistoryPage({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks)}
+                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks, calculations)}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <FileSpreadsheet className="w-4 h-4" />

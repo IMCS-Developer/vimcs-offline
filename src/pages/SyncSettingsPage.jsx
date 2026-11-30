@@ -235,7 +235,7 @@ export default function SyncSettingsPage({
             className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-2 disabled:opacity-50"
           >
             <Upload className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>Kirim Antrean Kalkulasi ke Server ({pendingCount})</span>
+            <span>Sync 2 Arah Server ↔ Client ({pendingCount} Pending)</span>
           </button>
 
           <button

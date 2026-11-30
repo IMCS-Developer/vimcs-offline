@@ -53,24 +53,17 @@ export default function App() {
     return reachable;
   }, []);
 
-  // Sinkronisasi data ke server
+  // Sinkronisasi 2 arah penuh (Client <-> Server)
   const handleSyncAll = useCallback(async () => {
     setIsSyncing(true);
     try {
-      // 1. Tarik master tangki terbaru terlebih dahulu agar mapping tank_id tersinkronisasi
-      try {
-        await apiService.pullMasterTanks();
-      } catch (err) {
-        console.warn('Gagal menarik master tangki sebelum sinkronisasi:', err);
-      }
-
-      // 2. Kirim antrean kalkulasi ke server
-      const res = await apiService.syncCalculations();
+      const res = await apiService.syncTwoWay();
       if (res.success) {
-        showToast(res.message, res.synced_count > 0 ? 'success' : 'info');
+        const hasChanges = (res.pushed_count || 0) > 0 || (res.pulled_added || 0) > 0;
+        showToast(res.message, hasChanges ? 'success' : 'info');
         reloadData();
       } else {
-        showToast(res.message || 'Gagal menyinkronkan data ke server', 'error');
+        showToast(res.message || 'Gagal menyinkronkan data dengan server', 'error');
       }
     } catch (e) {
       showToast('Koneksi gagal atau server tidak merespon', 'error');
@@ -256,6 +249,7 @@ export default function App() {
           {activeTab === 'sounding-new' && (
             <SoundingFormPage
               tanks={tanks}
+              calculations={calculations}
               editRecord={editRecord}
               onSave={handleSaveCalculation}
               onCancelEdit={() => {

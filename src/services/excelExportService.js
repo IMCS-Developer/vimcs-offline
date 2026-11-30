@@ -92,12 +92,16 @@ function formatMergeRange(ws, sRow, sCol, eRow, eCol, style) {
 
 export const excelExportService = {
   /**
-   * Export 1 Sesi Sounding dengan Border Warna Judul, Span, dan Verifikasi Persis Master Storage
+   * Export 1 Sesi Sounding dengan Border Warna Judul, Span, Tipe START/END, Selisih END Kemarin vs START Hari Ini,
+   * dan Verifikasi Persis Master Storage
    */
-  exportSingleCalculation(calc, allTanks = []) {
+  exportSingleCalculation(calc, allTanks = [], allCalculations = []) {
     if (!calc) return;
 
     const tanksList = allTanks.length > 0 ? allTanks : storageService.getTanks();
+    const calcsList = allCalculations.length > 0 ? allCalculations : storageService.getCalculations();
+    const calcType = (calc.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START';
+    const variance = storageService.getCrossDayVariance(calc, calcsList);
     const wb = XLSX.utils.book_new();
 
     // ==========================================
@@ -251,6 +255,56 @@ export const excelExportService = {
       fill: { fgColor: { rgb: isSynced ? COLORS.emeraldLight : 'FEF3C7' } },
       border: BORDERS.thin,
     });
+    r++;
+
+    // Baris Info 2B: Tipe Sounding (START/END) & Selisih vs END Kemarin
+    setCell(ws, r, 0, 'Tipe Sounding', {
+      fill: { fgColor: { rgb: COLORS.grayLabelBg } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } },
+      alignment: { horizontal: 'left', vertical: 'center' },
+      border: BORDERS.thin,
+    });
+    const isStart = calcType === 'START';
+    setCell(ws, r, 1, isStart ? 'START (Sebelum Penggunaan)' : 'END (Setelah Penggunaan)', {
+      fill: { fgColor: { rgb: isStart ? COLORS.emeraldLight : 'FEF3C7' } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: isStart ? COLORS.emeraldText : 'B45309' } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: BORDERS.thin,
+    });
+    merges.push({ s: { r, c: 1 }, e: { r, c: 4 } });
+    formatMergeRange(ws, r, 1, r, 4, {
+      fill: { fgColor: { rgb: isStart ? COLORS.emeraldLight : 'FEF3C7' } },
+      border: BORDERS.thin,
+    });
+
+    setCell(ws, r, 5, 'Selisih vs END Kemarin', {
+      fill: { fgColor: { rgb: COLORS.grayLabelBg } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: BORDERS.thin,
+    });
+    let varText = isStart ? 'Belum ada data END kemarin' : 'Tipe END (Acuan untuk START besok)';
+    let varBg = COLORS.white;
+    let varColor = COLORS.textMuted;
+    if (variance) {
+      if (variance.hasDiscrepancy) {
+        varText = `ADA SELISIH vs END ${variance.prevDate}: ${variance.diffLiters > 0 ? '+' : ''}${variance.diffLiters.toLocaleString('id-ID')} L (${variance.diffCm > 0 ? '+' : ''}${variance.diffCm} cm)`;
+        varBg = COLORS.redLight;
+        varColor = COLORS.redText;
+      } else {
+        varText = `SESUAI PERSIS dengan END ${variance.prevDate} (Selisih 0 L)`;
+        varBg = COLORS.emeraldLight;
+        varColor = COLORS.emeraldText;
+      }
+    }
+    setCell(ws, r, 6, varText, {
+      fill: { fgColor: { rgb: varBg } },
+      font: { name: 'Calibri', sz: 10, bold: Boolean(variance), color: { rgb: varColor } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: BORDERS.thin,
+    });
+    merges.push({ s: { r, c: 6 }, e: { r, c: maxCols } });
+    formatMergeRange(ws, r, 6, r, maxCols, { fill: { fgColor: { rgb: varBg } }, border: BORDERS.thin });
     r++;
 
     // Baris Info 3: Catatan Operasional
@@ -687,9 +741,130 @@ export const excelExportService = {
 
     XLSX.utils.book_append_sheet(wb, wsMaster, 'Referensi Master Storage');
 
+    // ==========================================
+    // SHEET TAMBAHAN: SELISIH END KEMARIN VS START HARI INI (JIKA ADA)
+    // ==========================================
+    if (variance) {
+      const wsVar = {};
+      const mergesVar = [];
+      let vr = 0;
+      const vMaxCols = 7;
+
+      setCell(
+        wsVar,
+        vr,
+        0,
+        `ANALISA SELISIH SOUNDING: END KEMARIN (${variance.prevDate}) VS START HARI INI (${calc.calculation_date})`,
+        {
+          fill: { fgColor: { rgb: variance.hasDiscrepancy ? '991B1B' : COLORS.emeraldDark } },
+          font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: COLORS.white } },
+          alignment: { horizontal: 'center', vertical: 'center' },
+        }
+      );
+      mergesVar.push({ s: { r: vr, c: 0 }, e: { r: vr, c: vMaxCols } });
+      formatMergeRange(wsVar, vr, 0, vr, vMaxCols, {
+        fill: { fgColor: { rgb: variance.hasDiscrepancy ? '991B1B' : COLORS.emeraldDark } },
+        border: BORDERS.thin,
+      });
+      vr++;
+
+      setCell(
+        wsVar,
+        vr,
+        0,
+        `END Kemarin (${variance.prevEnd.calculation_time || '-'}): ${variance.prevEndTotalLiters.toLocaleString('id-ID')} L  |  START Hari Ini (${calc.calculation_time || '-'}): ${variance.startTotalLiters.toLocaleString('id-ID')} L  |  Selisih Total: ${variance.diffLiters > 0 ? '+' : ''}${variance.diffLiters.toLocaleString('id-ID')} L`,
+        {
+          fill: { fgColor: { rgb: variance.hasDiscrepancy ? COLORS.redLight : COLORS.emeraldLight } },
+          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: variance.hasDiscrepancy ? COLORS.redText : COLORS.emeraldText } },
+          alignment: { horizontal: 'center', vertical: 'center' },
+        }
+      );
+      mergesVar.push({ s: { r: vr, c: 0 }, e: { r: vr, c: vMaxCols } });
+      formatMergeRange(wsVar, vr, 0, vr, vMaxCols, {
+        fill: { fgColor: { rgb: variance.hasDiscrepancy ? COLORS.redLight : COLORS.emeraldLight } },
+        border: BORDERS.thin,
+      });
+      vr += 2;
+
+      const vHeaders = [
+        { text: 'No', width: 6 },
+        { text: 'Kode Tangki / Palka', width: 18 },
+        { text: `END ${variance.prevDate} (cm)`, width: 18 },
+        { text: `END ${variance.prevDate} (L)`, width: 18 },
+        { text: `START ${calc.calculation_date} (cm)`, width: 20 },
+        { text: `START ${calc.calculation_date} (L)`, width: 20 },
+        { text: 'Selisih (cm)', width: 14 },
+        { text: 'Selisih Volume (L)', width: 20 },
+      ];
+
+      vHeaders.forEach((h, cIdx) => {
+        setCell(wsVar, vr, cIdx, h.text, {
+          fill: { fgColor: { rgb: COLORS.navyMedium } },
+          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+          alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+          border: BORDERS.header,
+        });
+      });
+      vr++;
+
+      variance.itemVariances.forEach((iv, idx) => {
+        const bg = iv.isDifferent ? COLORS.redLight : (idx % 2 === 1 ? COLORS.grayBg : COLORS.white);
+        setCell(wsVar, vr, 0, idx + 1, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsVar, vr, 1, iv.tank_code, { fill: { fgColor: { rgb: bg } }, font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsVar, vr, 2, iv.prevCm, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'right', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsVar, vr, 3, iv.prevVol, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'right', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsVar, vr, 4, iv.startCm, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'right', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsVar, vr, 5, iv.startVol, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'right', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsVar, vr, 6, iv.diffCm, {
+          fill: { fgColor: { rgb: bg } },
+          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: iv.isDifferent ? COLORS.redText : COLORS.emeraldText } },
+          alignment: { horizontal: 'right', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+        setCell(wsVar, vr, 7, iv.diffVol, {
+          fill: { fgColor: { rgb: bg } },
+          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: iv.isDifferent ? COLORS.redText : COLORS.emeraldText } },
+          alignment: { horizontal: 'right', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+        vr++;
+      });
+
+      // Baris Total Selisih
+      setCell(wsVar, vr, 0, 'TOTAL SELISIH KESELURUHAN', {
+        fill: { fgColor: { rgb: variance.hasDiscrepancy ? '991B1B' : COLORS.emeraldHeader } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.total,
+      });
+      mergesVar.push({ s: { r: vr, c: 0 }, e: { r: vr, c: 5 } });
+      formatMergeRange(wsVar, vr, 0, vr, 5, {
+        fill: { fgColor: { rgb: variance.hasDiscrepancy ? '991B1B' : COLORS.emeraldHeader } },
+        border: BORDERS.total,
+      });
+      setCell(wsVar, vr, 6, variance.diffCm, {
+        fill: { fgColor: { rgb: variance.hasDiscrepancy ? '7F1D1D' : COLORS.emeraldDark } },
+        font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: COLORS.white } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.total,
+      });
+      setCell(wsVar, vr, 7, variance.diffLiters, {
+        fill: { fgColor: { rgb: variance.hasDiscrepancy ? '7F1D1D' : COLORS.emeraldDark } },
+        font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: COLORS.white } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.total,
+      });
+      vr++;
+
+      wsVar['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: vr, c: vMaxCols } });
+      wsVar['!merges'] = mergesVar;
+      wsVar['!cols'] = vHeaders.map((h) => ({ wch: h.width }));
+      XLSX.utils.book_append_sheet(wb, wsVar, 'Selisih END vs START');
+    }
+
     // Trigger Download File Excel
     const safeDate = (calc.calculation_date || 'date').replace(/[^a-zA-Z0-9_-]/g, '-');
-    const fileName = `VIMCS_Sounding_${safeDate}_Shift${calc.shift || 1}_${calc.id}.xlsx`;
+    const fileName = `VIMCS_Sounding_${safeDate}_${calcType}_Shift${calc.shift || 1}_${calc.id}.xlsx`;
     XLSX.writeFile(wb, fileName);
   },
 
@@ -708,7 +883,7 @@ export const excelExportService = {
     const wsSummary = {};
     const mergesSummary = [];
     let r = 0;
-    const maxCols = 10;
+    const maxCols = 12;
 
     // Title
     setCell(wsSummary, r, 0, 'REKAPITULASI RIWAYAT KALKULASI SOUNDING TANGKI JETTY & PALKA', {
@@ -720,7 +895,7 @@ export const excelExportService = {
     formatMergeRange(wsSummary, r, 0, r, maxCols, { fill: { fgColor: { rgb: COLORS.navyDark } }, border: BORDERS.thin });
     r++;
 
-    setCell(wsSummary, r, 0, `Total Rekaman: ${calculations.length} sesi sounding • Dicetak: ${new Date().toLocaleString('id-ID')} • Master Palka Wajib Sama Persis`, {
+    setCell(wsSummary, r, 0, `Total Rekaman: ${calculations.length} sesi sounding • Dicetak: ${new Date().toLocaleString('id-ID')} • Termasuk Audit START/END & Selisih END Kemarin vs START Hari Ini`, {
       fill: { fgColor: { rgb: COLORS.navyMedium } },
       font: { name: 'Calibri', sz: 10, italic: true, color: { rgb: COLORS.skyText } },
       alignment: { horizontal: 'center', vertical: 'center' },
@@ -734,12 +909,14 @@ export const excelExportService = {
       { text: 'ID Rekaman', width: 16 },
       { text: 'Tanggal', width: 14 },
       { text: 'Waktu', width: 10 },
+      { text: 'Tipe Sounding', width: 16 },
       { text: 'Shift', width: 10 },
       { text: 'Petugas / Checker', width: 22 },
       { text: 'Ringkasan Pengukuran (cm & L)', width: 45 },
       { text: 'Total Tinggi (cm)', width: 18 },
       { text: 'Akumulasi Volume (L)', width: 22 },
-      { text: 'Status Sinkronisasi', width: 22 },
+      { text: 'Selisih vs END Kemarin (L)', width: 24 },
+      { text: 'Status Sinkronisasi', width: 20 },
       { text: 'Catatan Operasional', width: 28 },
     ];
 
@@ -754,10 +931,21 @@ export const excelExportService = {
     r++;
 
     let grandLiters = 0;
+    const varianceList = [];
+    const allStoredCalcs = storageService.getCalculations();
+    const lookupCalcs = allStoredCalcs.length >= calculations.length ? allStoredCalcs : calculations;
+
     calculations.forEach((calc, idx) => {
       const isAlt = idx % 2 === 1;
       const totLit = Number(calc.total_liters || 0);
       grandLiters += totLit;
+
+      const calcType = (calc.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START';
+      const isStart = calcType === 'START';
+      const variance = storageService.getCrossDayVariance(calc, lookupCalcs);
+      if (variance) {
+        varianceList.push(variance);
+      }
 
       setCell(wsSummary, r, 0, idx + 1, {
         fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } },
@@ -781,44 +969,68 @@ export const excelExportService = {
         alignment: { horizontal: 'center', vertical: 'center' },
         border: BORDERS.tableCell,
       });
-      setCell(wsSummary, r, 4, `Shift ${calc.shift}`, {
+      setCell(wsSummary, r, 4, isStart ? 'START (Sebelum)' : 'END (Setelah)', {
+        fill: { fgColor: { rgb: isStart ? COLORS.emeraldLight : 'FEF3C7' } },
+        font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: isStart ? COLORS.emeraldText : 'B45309' } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(wsSummary, r, 5, `Shift ${calc.shift}`, {
         fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } },
         font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.skyPrimary } },
         alignment: { horizontal: 'center', vertical: 'center' },
         border: BORDERS.tableCell,
       });
-      setCell(wsSummary, r, 5, calc.recorded_by || '-', {
+      setCell(wsSummary, r, 6, calc.recorded_by || '-', {
         fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } },
         font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } },
         alignment: { horizontal: 'left', vertical: 'center' },
         border: BORDERS.tableCell,
       });
-      setCell(wsSummary, r, 6, calc.sounding_summary || '-', {
+      setCell(wsSummary, r, 7, calc.sounding_summary || '-', {
         fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } },
         font: { name: 'Calibri', sz: 9, color: { rgb: COLORS.textDark } },
         alignment: { horizontal: 'left', vertical: 'center' },
         border: BORDERS.tableCell,
       });
-      setCell(wsSummary, r, 7, Number(calc.total_sounding_cm || 0), {
+      setCell(wsSummary, r, 8, Number(calc.total_sounding_cm || 0), {
         fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } },
         font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } },
         alignment: { horizontal: 'right', vertical: 'center' },
         border: BORDERS.tableCell,
       });
-      setCell(wsSummary, r, 8, totLit, {
+      setCell(wsSummary, r, 9, totLit, {
         fill: { fgColor: { rgb: COLORS.emeraldLight } },
         font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.emeraldText } },
         alignment: { horizontal: 'right', vertical: 'center' },
         border: BORDERS.tableCell,
       });
+
+      // Kolom Selisih vs END Kemarin
+      if (variance) {
+        setCell(wsSummary, r, 10, variance.diffLiters, {
+          fill: { fgColor: { rgb: variance.hasDiscrepancy ? COLORS.redLight : COLORS.emeraldLight } },
+          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: variance.hasDiscrepancy ? COLORS.redText : COLORS.emeraldText } },
+          alignment: { horizontal: 'right', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+      } else {
+        setCell(wsSummary, r, 10, '-', {
+          fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } },
+          font: { name: 'Calibri', sz: 10, color: { rgb: COLORS.textMuted } },
+          alignment: { horizontal: 'center', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+      }
+
       const isSyn = calc.sync_status === 'synced';
-      setCell(wsSummary, r, 9, isSyn ? 'Tersinkron' : 'Pending Sync', {
+      setCell(wsSummary, r, 11, isSyn ? 'Tersinkron' : 'Pending Sync', {
         fill: { fgColor: { rgb: isSyn ? COLORS.emeraldLight : 'FEF3C7' } },
         font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: isSyn ? COLORS.emeraldText : 'B45309' } },
         alignment: { horizontal: 'center', vertical: 'center' },
         border: BORDERS.tableCell,
       });
-      setCell(wsSummary, r, 10, calc.notes || '-', {
+      setCell(wsSummary, r, 12, calc.notes || '-', {
         fill: { fgColor: { rgb: isAlt ? COLORS.grayBg : COLORS.white } },
         font: { name: 'Calibri', sz: 9, italic: !calc.notes, color: { rgb: COLORS.textMuted } },
         alignment: { horizontal: 'left', vertical: 'center' },
@@ -834,20 +1046,19 @@ export const excelExportService = {
       alignment: { horizontal: 'right', vertical: 'center' },
       border: BORDERS.total,
     });
-    mergesSummary.push({ s: { r, c: 0 }, e: { r, c: 7 } });
-    formatMergeRange(wsSummary, r, 0, r, 7, { fill: { fgColor: { rgb: COLORS.emeraldHeader } }, border: BORDERS.total });
+    mergesSummary.push({ s: { r, c: 0 }, e: { r, c: 8 } });
+    formatMergeRange(wsSummary, r, 0, r, 8, { fill: { fgColor: { rgb: COLORS.emeraldHeader } }, border: BORDERS.total });
 
-    setCell(wsSummary, r, 8, grandLiters, {
+    setCell(wsSummary, r, 9, grandLiters, {
       fill: { fgColor: { rgb: COLORS.emeraldDark } },
       font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.white } },
       alignment: { horizontal: 'right', vertical: 'center' },
       border: BORDERS.total,
     });
 
-    setCell(wsSummary, r, 9, '', { fill: { fgColor: { rgb: COLORS.emeraldHeader } }, border: BORDERS.total });
     setCell(wsSummary, r, 10, '', { fill: { fgColor: { rgb: COLORS.emeraldHeader } }, border: BORDERS.total });
-    mergesSummary.push({ s: { r, c: 9 }, e: { r, c: 10 } });
-    formatMergeRange(wsSummary, r, 9, r, 10, { fill: { fgColor: { rgb: COLORS.emeraldHeader } }, border: BORDERS.total });
+    mergesSummary.push({ s: { r, c: 10 }, e: { r, c: 12 } });
+    formatMergeRange(wsSummary, r, 10, r, 12, { fill: { fgColor: { rgb: COLORS.emeraldHeader } }, border: BORDERS.total });
     r++;
 
     wsSummary['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r, c: maxCols } });
@@ -855,6 +1066,117 @@ export const excelExportService = {
     wsSummary['!cols'] = summaryHeaders.map((h) => ({ wch: h.width }));
 
     XLSX.utils.book_append_sheet(wb, wsSummary, 'Rekap Riwayat Sounding');
+
+    // ==========================================
+    // SHEET 2: ANALISA SELISIH (END KEMARIN VS START HARI INI)
+    // ==========================================
+    const wsDiff = {};
+    const mergesDiff = [];
+    let dr = 0;
+    const dMaxCols = 8;
+
+    setCell(wsDiff, dr, 0, 'LAPORAN SELISIH SOUNDING: END KEMARIN VS START HARI INI', {
+      fill: { fgColor: { rgb: COLORS.navyDark } },
+      font: { name: 'Calibri', sz: 14, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+    });
+    mergesDiff.push({ s: { r: dr, c: 0 }, e: { r: dr, c: dMaxCols } });
+    formatMergeRange(wsDiff, dr, 0, dr, dMaxCols, { fill: { fgColor: { rgb: COLORS.navyDark } }, border: BORDERS.thin });
+    dr++;
+
+    setCell(
+      wsDiff,
+      dr,
+      0,
+      'Membandingkan hasil Sounding END tanggal kemarin (setelah penggunaan) dengan Sounding START hari ini (sebelum penggunaan)',
+      {
+        fill: { fgColor: { rgb: COLORS.navyMedium } },
+        font: { name: 'Calibri', sz: 10, italic: true, color: { rgb: COLORS.skyText } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+      }
+    );
+    mergesDiff.push({ s: { r: dr, c: 0 }, e: { r: dr, c: dMaxCols } });
+    formatMergeRange(wsDiff, dr, 0, dr, dMaxCols, { fill: { fgColor: { rgb: COLORS.navyMedium } }, border: BORDERS.thin });
+    dr += 2;
+
+    const diffHeaders = [
+      { text: 'No', width: 6 },
+      { text: 'Tanggal END Kemarin', width: 18 },
+      { text: 'Volume END Kemarin (L)', width: 22 },
+      { text: 'Tanggal START Hari Ini', width: 20 },
+      { text: 'Volume START Hari Ini (L)', width: 22 },
+      { text: 'Selisih Tinggi (cm)', width: 18 },
+      { text: 'Selisih Volume (L)', width: 20 },
+      { text: 'Status Audit', width: 18 },
+      { text: 'Rincian Tangki yang Berbeda', width: 45 },
+    ];
+
+    diffHeaders.forEach((h, cIdx) => {
+      setCell(wsDiff, dr, cIdx, h.text, {
+        fill: { fgColor: { rgb: COLORS.navyMedium } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+        alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+        border: BORDERS.header,
+      });
+    });
+    dr++;
+
+    if (varianceList.length === 0) {
+      setCell(wsDiff, dr, 0, 'Belum ditemukan pasangan data END kemarin dan START hari ini pada daftar rekaman yang diekspor.', {
+        fill: { fgColor: { rgb: COLORS.grayBg } },
+        font: { name: 'Calibri', sz: 10, italic: true, color: { rgb: COLORS.textMuted } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      mergesDiff.push({ s: { r: dr, c: 0 }, e: { r: dr, c: dMaxCols } });
+      formatMergeRange(wsDiff, dr, 0, dr, dMaxCols, { fill: { fgColor: { rgb: COLORS.grayBg } }, border: BORDERS.tableCell });
+      dr++;
+    } else {
+      varianceList.forEach((v, idx) => {
+        const bg = v.hasDiscrepancy ? COLORS.redLight : (idx % 2 === 1 ? COLORS.grayBg : COLORS.white);
+        const diffTanksSummary = v.itemVariances
+          .filter((iv) => iv.isDifferent)
+          .map((iv) => `${iv.tank_code}: ${iv.diffCm > 0 ? '+' : ''}${iv.diffCm}cm (${iv.diffVol > 0 ? '+' : ''}${iv.diffVol.toLocaleString('id-ID')} L)`)
+          .join(' | ');
+
+        setCell(wsDiff, dr, 0, idx + 1, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsDiff, dr, 1, `${v.prevDate} (${v.prevEnd.calculation_time || '-'})`, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsDiff, dr, 2, v.prevEndTotalLiters, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'right', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsDiff, dr, 3, `${v.startCalc.calculation_date} (${v.startCalc.calculation_time || '-'})`, { fill: { fgColor: { rgb: bg } }, font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsDiff, dr, 4, v.startTotalLiters, { fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'right', vertical: 'center' }, border: BORDERS.tableCell });
+        setCell(wsDiff, dr, 5, v.diffCm, {
+          fill: { fgColor: { rgb: bg } },
+          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: v.hasDiscrepancy ? COLORS.redText : COLORS.emeraldText } },
+          alignment: { horizontal: 'right', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+        setCell(wsDiff, dr, 6, v.diffLiters, {
+          fill: { fgColor: { rgb: bg } },
+          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: v.hasDiscrepancy ? COLORS.redText : COLORS.emeraldText } },
+          alignment: { horizontal: 'right', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+        setCell(wsDiff, dr, 7, v.hasDiscrepancy ? 'ADA SELISIH' : 'SESUAI (0 L)', {
+          fill: { fgColor: { rgb: v.hasDiscrepancy ? COLORS.redLight : COLORS.emeraldLight } },
+          font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: v.hasDiscrepancy ? COLORS.redText : COLORS.emeraldText } },
+          alignment: { horizontal: 'center', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+        setCell(wsDiff, dr, 8, diffTanksSummary || 'Semua tangki sesuai persis (0 L)', {
+          fill: { fgColor: { rgb: bg } },
+          font: { name: 'Calibri', sz: 9, color: { rgb: v.hasDiscrepancy ? COLORS.redText : COLORS.textMuted } },
+          alignment: { horizontal: 'left', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+        dr++;
+      });
+    }
+
+    wsDiff['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: dr, c: dMaxCols } });
+    wsDiff['!merges'] = mergesDiff;
+    wsDiff['!cols'] = diffHeaders.map((h) => ({ wch: h.width }));
+
+    XLSX.utils.book_append_sheet(wb, wsDiff, 'Selisih END vs START');
 
     // Trigger Download
     const fileName = `VIMCS_Rekap_Kalkulasi_Sounding_${new Date().toISOString().split('T')[0]}.xlsx`;

@@ -11,12 +11,15 @@ import {
   ChevronDown,
   ChevronUp,
   Table,
+  AlertTriangle,
+  CheckCircle2,
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
 import { excelExportService } from '../services/excelExportService';
 
 export default function SoundingFormPage({
   tanks,
+  calculations = [],
   editRecord,
   onSave,
   onCancelEdit,
@@ -33,6 +36,9 @@ export default function SoundingFormPage({
       new Date().toTimeString().split(' ')[0].substring(0, 5)
   );
   const [shift, setShift] = useState(editRecord?.shift || 1);
+  const [soundingType, setSoundingType] = useState(
+    (editRecord?.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START'
+  );
   const [recordedBy, setRecordedBy] = useState(editRecord?.recorded_by || '');
   const [notes, setNotes] = useState(editRecord?.notes || '');
   const [showFormulaBreakdown, setShowFormulaBreakdown] = useState(false);
@@ -70,6 +76,7 @@ export default function SoundingFormPage({
       setDate(editRecord.calculation_date);
       setTime(editRecord.calculation_time || '06:00');
       setShift(editRecord.shift || 1);
+      setSoundingType((editRecord.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START');
       setRecordedBy(editRecord.recorded_by || '');
       setNotes(editRecord.notes || '');
 
@@ -145,6 +152,7 @@ export default function SoundingFormPage({
       calculation_date: date,
       calculation_time: time,
       shift: parseInt(shift, 10),
+      sounding_type: soundingType,
       recorded_by: recordedBy.trim() || 'Operator Checker',
       notes: notes.trim(),
       items,
@@ -153,11 +161,33 @@ export default function SoundingFormPage({
       sync_status: 'draft',
     };
 
-    excelExportService.exportSingleCalculation(draftCalc, tanks);
+    excelExportService.exportSingleCalculation(draftCalc, tanks, calculations);
     if (showToast) {
       showToast('Draft laporan Excel berhasil diunduh', 'success');
     }
   };
+
+  // Live preview selisih START hari ini vs END kemarin
+  const liveVariance = React.useMemo(() => {
+    if (soundingType !== 'START' || !date) return null;
+    const draftForVariance = {
+      id: editRecord?.id || '__draft__',
+      calculation_date: date,
+      calculation_time: time,
+      shift: parseInt(shift, 10),
+      sounding_type: 'START',
+      total_sounding_cm: grandTotalCm,
+      total_liters: grandTotalLiters,
+      items: calculatedRows.map((row) => ({
+        tank_id: row.tank.id,
+        tank_code: row.tank.code,
+        tank_name: row.tank.name,
+        sounding_cm: row.cm,
+        volume_liters: row.vol,
+      })),
+    };
+    return storageService.getCrossDayVariance(draftForVariance, calculations);
+  }, [soundingType, date, time, shift, grandTotalCm, grandTotalLiters, calculatedRows, calculations, editRecord]);
 
   const handleSubmit = (e, autoSync = false) => {
     e?.preventDefault();
@@ -192,6 +222,7 @@ export default function SoundingFormPage({
       calculation_date: date,
       calculation_time: time,
       shift: parseInt(shift, 10),
+      sounding_type: soundingType,
       recorded_by: recordedBy.trim(),
       notes: notes.trim(),
       items,
@@ -336,6 +367,117 @@ export default function SoundingFormPage({
             </div>
           </div>
         </div>
+
+        {/* Tipe Sounding: START (Sebelum Penggunaan) vs END (Setelah Penggunaan) */}
+        <div className="pt-1">
+          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+            Tipe Sounding (Status Penggunaan)
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSoundingType('START')}
+              className={`p-3 rounded-xl border text-left transition-all flex items-center justify-between ${
+                soundingType === 'START'
+                  ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-500/20 shadow-xs'
+                  : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <div>
+                <div className={`text-xs sm:text-sm font-bold ${soundingType === 'START' ? 'text-emerald-800' : 'text-slate-700'}`}>
+                  START — Sebelum Penggunaan
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Sounding awal sebelum operasional. Otomatis dibandingkan dengan END kemarin.
+                </div>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ml-2 ${
+                  soundingType === 'START'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-200 text-slate-600'
+                }`}
+              >
+                START
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSoundingType('END')}
+              className={`p-3 rounded-xl border text-left transition-all flex items-center justify-between ${
+                soundingType === 'END'
+                  ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-500/20 shadow-xs'
+                  : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <div>
+                <div className={`text-xs sm:text-sm font-bold ${soundingType === 'END' ? 'text-amber-900' : 'text-slate-700'}`}>
+                  END — Setelah Penggunaan
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Sounding akhir setelah operasional selesai. Menjadi acuan START esok hari.
+                </div>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ml-2 ${
+                  soundingType === 'END'
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-slate-200 text-slate-600'
+                }`}
+              >
+                END
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Live Banner Perbandingan START Hari Ini vs END Kemarin */}
+        {liveVariance && (
+          <div
+            className={`rounded-xl border p-3.5 text-xs ${
+              liveVariance.hasDiscrepancy
+                ? 'bg-red-50 border-red-200 text-red-900'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start gap-2">
+                {liveVariance.hasDiscrepancy ? (
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <div className="font-bold">
+                    {liveVariance.hasDiscrepancy
+                      ? `Terdeteksi Selisih vs END Kemarin (${liveVariance.prevDate})`
+                      : `Sesuai dengan END Kemarin (${liveVariance.prevDate})`}
+                  </div>
+                  <div className="text-[11px] opacity-90 mt-0.5">
+                    END Kemarin ({liveVariance.prevEnd.calculation_time || '-'}):{' '}
+                    <strong>{liveVariance.prevEndTotalLiters.toLocaleString('id-ID')} L</strong>{' '}
+                    ({liveVariance.prevEndTotalCm.toLocaleString('id-ID', { maximumFractionDigits: 1 })} cm)
+                    {' • '}
+                    START Hari Ini:{' '}
+                    <strong>{liveVariance.startTotalLiters.toLocaleString('id-ID')} L</strong>{' '}
+                    ({liveVariance.startTotalCm.toLocaleString('id-ID', { maximumFractionDigits: 1 })} cm)
+                  </div>
+                </div>
+              </div>
+              <div
+                className={`px-3 py-1.5 rounded-lg font-mono font-bold text-xs shrink-0 self-start sm:self-center ${
+                  liveVariance.hasDiscrepancy
+                    ? 'bg-red-600 text-white'
+                    : 'bg-emerald-600 text-white'
+                }`}
+              >
+                Selisih: {liveVariance.diffLiters > 0 ? '+' : ''}
+                {liveVariance.diffLiters.toLocaleString('id-ID')} L
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Catatan Sesi */}
         <div>

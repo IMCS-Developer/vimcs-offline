@@ -90,8 +90,8 @@ export default function Header({
             } disabled:opacity-50`}
             title={
               pendingCount > 0
-                ? `${pendingCount} rekaman belum disinkron ke server`
-                : 'Sinkronisasi dengan server'
+                ? `${pendingCount} rekaman belum disinkron. Klik untuk Sync 2 Arah (Client ↔ Server)`
+                : 'Sinkronisasi 2 Arah: kirim data lokal & tarik transaksi terbaru dari server'
             }
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />

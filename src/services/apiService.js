@@ -151,6 +151,7 @@ export const apiService = {
             calculation_date: calc.calculation_date,
             calculation_time: calc.calculation_time,
             shift: calc.shift,
+            sounding_type: (calc.sounding_type || 'START').toUpperCase(),
             recorded_by: calc.recorded_by,
             notes: calc.notes,
             items: (calc.items || []).map((item) => {
@@ -234,6 +235,108 @@ export const apiService = {
         synced_count: 0,
       };
     }
+  },
+
+  /**
+   * Tarik riwayat transaksi kalkulasi dari server ke lokal (Server -> Client)
+   */
+  async pullCalculations() {
+    const baseUrl = this.getBaseUrl();
+    try {
+      const response = await fetch(`${baseUrl}/api/jetty-calculations/?all=true`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      const data = await response.json();
+      const records = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.results)
+        ? data.results
+        : [];
+
+      const mergeResult = storageService.mergeServerCalculations(records);
+      return {
+        success: true,
+        total_server: records.length,
+        added_count: mergeResult.added,
+        updated_count: mergeResult.updated,
+        message: `Berhasil menarik ${records.length} data dari server (${mergeResult.added} baru, ${mergeResult.updated} diperbarui).`,
+      };
+    } catch (e) {
+      return {
+        success: false,
+        total_server: 0,
+        added_count: 0,
+        updated_count: 0,
+        message: e.message || 'Gagal menarik riwayat transaksi dari server',
+      };
+    }
+  },
+
+  /**
+   * Sinkronisasi 2 Arah penuh (Master + Push Client -> Server + Pull Server -> Client)
+   */
+  async syncTwoWay() {
+    // 1. Tarik master tangki terbaru terlebih dahulu
+    let masterCount = 0;
+    try {
+      const masterRes = await this.pullMasterTanks();
+      if (masterRes.success) masterCount = masterRes.count || 0;
+    } catch (err) {
+      console.warn('Gagal menarik master tangki:', err);
+    }
+
+    // 2. Push data offline lokal yang pending ke server (Client -> Server)
+    const pushRes = await this.syncCalculations();
+    if (!pushRes.success) {
+      return {
+        success: false,
+        pushed_count: 0,
+        pulled_added: 0,
+        pulled_updated: 0,
+        message: pushRes.message || 'Gagal mengirim data lokal ke server',
+      };
+    }
+
+    // 3. Pull riwayat transaksi terbaru dari server ke lokal (Server -> Client)
+    const pullRes = await this.pullCalculations();
+    if (!pullRes.success) {
+      return {
+        success: pushRes.synced_count > 0,
+        pushed_count: pushRes.synced_count || 0,
+        pulled_added: 0,
+        pulled_updated: 0,
+        message:
+          pushRes.synced_count > 0
+            ? `Berhasil kirim ${pushRes.synced_count} data ke server, namun gagal tarik data server: ${pullRes.message}`
+            : pullRes.message,
+      };
+    }
+
+    const parts = [];
+    if (pushRes.synced_count > 0) parts.push(`${pushRes.synced_count} terkirim ke server`);
+    if (pullRes.added_count > 0) parts.push(`${pullRes.added_count} baru dari server`);
+    if (pullRes.updated_count > 0) parts.push(`${pullRes.updated_count} diperbarui`);
+
+    const summaryMsg =
+      parts.length > 0
+        ? `Sync 2 Arah selesai: ${parts.join(', ')}.`
+        : `Sync 2 Arah selesai: semua data lokal & server sudah sinkron (${pullRes.total_server} rekaman server).`;
+
+    return {
+      success: true,
+      master_count: masterCount,
+      pushed_count: pushRes.synced_count || 0,
+      pulled_added: pullRes.added_count || 0,
+      pulled_updated: pullRes.updated_count || 0,
+      total_server: pullRes.total_server || 0,
+      message: summaryMsg,
+    };
   },
 
   /**
