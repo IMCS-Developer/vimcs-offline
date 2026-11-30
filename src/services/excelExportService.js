@@ -6,7 +6,7 @@
  */
 
 import * as XLSX from 'xlsx';
-import { storageService } from './storageService';
+import { storageService } from './storageService.js';
 
 export const excelExportService = {
   /**
