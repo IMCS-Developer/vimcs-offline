@@ -25,15 +25,58 @@ export const apiService = {
   },
 
   /**
+   * Cek apakah perlu melewati HTTPS Serverless Proxy (/api/proxy).
+   * Diperlukan saat aplikasi dibuka lewat HTTPS (Vercel) sementara backend masih HTTP (103.15.226.184),
+   * agar tidak diblokir Mixed Content di Edge, Mobile Chrome, Safari, dan browser lain.
+   */
+  shouldUseHttpsProxy(baseUrl) {
+    const isPageHttps =
+      typeof window !== 'undefined' && window.location?.protocol === 'https:';
+    return isPageHttps && String(baseUrl || '').toLowerCase().startsWith('http://');
+  },
+
+  /**
+   * Membangun URL endpoint yang otomatis aman dari Mixed Content di semua browser
+   */
+  buildUrl(endpointPath, queryParams = {}) {
+    const baseUrl = this.getBaseUrl();
+    let cleanPath = String(endpointPath || '')
+      .replace(/^\/+/, '')
+      .replace(/^api\/+/, '');
+    if (cleanPath && !cleanPath.endsWith('/')) {
+      cleanPath += '/';
+    }
+
+    const params = new URLSearchParams();
+    Object.entries(queryParams || {}).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') {
+        params.append(k, String(v));
+      }
+    });
+
+    if (this.shouldUseHttpsProxy(baseUrl)) {
+      const proxyParams = new URLSearchParams();
+      proxyParams.set('path', cleanPath);
+      proxyParams.set('target', baseUrl);
+      for (const [k, v] of params.entries()) {
+        proxyParams.append(k, v);
+      }
+      return `/api/proxy?${proxyParams.toString()}`;
+    }
+
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return `${baseUrl}/api/${cleanPath}${qs}`;
+  },
+
+  /**
    * Cek koneksi ke server backend
    */
   async checkHealth() {
-    const baseUrl = this.getBaseUrl();
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
 
-      const targetUrl = `${baseUrl}/api/jetty-tanks/`;
+      const targetUrl = this.buildUrl('jetty-tanks/');
       const response = await fetch(targetUrl, {
         method: 'GET',
         headers: { Accept: 'application/json' },
@@ -51,12 +94,15 @@ export const apiService = {
    */
   async testConnection() {
     const baseUrl = this.getBaseUrl();
-    const effectiveTarget = `${baseUrl}/api/jetty-tanks/`;
-    const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+    const useProxy = this.shouldUseHttpsProxy(baseUrl);
+    const effectiveTarget = this.buildUrl('jetty-tanks/');
+    const displayTarget = useProxy
+      ? `HTTPS Proxy (/api/proxy) → ${baseUrl}/api/jetty-tanks/`
+      : `${baseUrl}/api/jetty-tanks/`;
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
       const response = await fetch(effectiveTarget, {
         method: 'GET',
@@ -69,28 +115,28 @@ export const apiService = {
         return {
           ok: true,
           status: response.status,
-          message: `Berhasil terhubung langsung ke backend server (HTTP ${response.status})`,
-          endpoint: effectiveTarget,
+          message: useProxy
+            ? `Berhasil terhubung via HTTPS Proxy ke ${baseUrl} (HTTP ${response.status})`
+            : `Berhasil terhubung langsung ke backend server (HTTP ${response.status})`,
+          endpoint: displayTarget,
         };
       }
       return {
         ok: false,
         status: response.status,
         message: `Server merespon dengan status error HTTP ${response.status}`,
-        endpoint: effectiveTarget,
+        endpoint: displayTarget,
       };
     } catch (err) {
       let reason = err.message || 'Koneksi gagal';
       if (err.name === 'AbortError') {
-        reason = 'Timeout: Server tidak merespon dalam 6 detik';
-      } else if (isHttps && effectiveTarget.startsWith('http://')) {
-        reason = 'Mixed Content: Browser memblokir koneksi HTTP langsung karena halaman dibuka via HTTPS (Vercel)';
+        reason = 'Timeout: Server tidak merespon dalam 8 detik';
       }
       return {
         ok: false,
         status: null,
         message: reason,
-        endpoint: effectiveTarget,
+        endpoint: displayTarget,
       };
     }
   },
@@ -99,9 +145,8 @@ export const apiService = {
    * Tarik daftar master tangki terbaru dari server
    */
   async pullMasterTanks() {
-    const baseUrl = this.getBaseUrl();
     try {
-      const response = await fetch(`${baseUrl}/api/jetty-tanks/`, {
+      const response = await fetch(this.buildUrl('jetty-tanks/'), {
         method: 'GET',
         headers: { 'Accept': 'application/json' },
       });
@@ -197,7 +242,7 @@ export const apiService = {
         }),
       };
 
-      const response = await fetch(`${baseUrl}/api/jetty-calculations/bulk-sync/`, {
+      const response = await fetch(this.buildUrl('jetty-calculations/bulk-sync/'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -241,9 +286,8 @@ export const apiService = {
    * Tarik riwayat transaksi kalkulasi dari server ke lokal (Server -> Client)
    */
   async pullCalculations() {
-    const baseUrl = this.getBaseUrl();
     try {
-      const response = await fetch(`${baseUrl}/api/jetty-calculations/?all=true`, {
+      const response = await fetch(this.buildUrl('jetty-calculations/', { all: 'true' }), {
         method: 'GET',
         headers: { Accept: 'application/json' },
       });
@@ -343,7 +387,6 @@ export const apiService = {
    * Kirim master tangki lokal ke server jika user membuat tangki baru secara offline
    */
   async pushTankToServer(tank) {
-    const baseUrl = this.getBaseUrl();
     try {
       const payload = {
         code: tank.code,
@@ -358,9 +401,9 @@ export const apiService = {
       const serverId = tank.server_id || (typeof tank.id === 'number' ? tank.id : null);
       const isExistingOnServer = Boolean(serverId);
 
-      const url = isExistingOnServer
-        ? `${baseUrl}/api/jetty-tanks/${serverId}/`
-        : `${baseUrl}/api/jetty-tanks/`;
+      const url = this.buildUrl(
+        isExistingOnServer ? `jetty-tanks/${serverId}/` : 'jetty-tanks/'
+      );
 
       const method = isExistingOnServer ? 'PUT' : 'POST';
 
@@ -385,12 +428,11 @@ export const apiService = {
    * Hapus master tangki di server jika terkoneksi
    */
   async deleteTankFromServer(id) {
-    const baseUrl = this.getBaseUrl();
     try {
       const serverId = typeof id === 'number' ? id : parseInt(id, 10);
       if (isNaN(serverId)) return false;
 
-      const response = await fetch(`${baseUrl}/api/jetty-tanks/${serverId}/`, {
+      const response = await fetch(this.buildUrl(`jetty-tanks/${serverId}/`), {
         method: 'DELETE',
         headers: {
           'Accept': 'application/json',
