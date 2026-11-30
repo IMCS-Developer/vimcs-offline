@@ -90,6 +90,542 @@ function formatMergeRange(ws, sRow, sCol, eRow, eCol, style) {
   }
 }
 
+// Daftar 8 Palka standar untuk Sheet Agregasi Per Tanggal
+const PALKA_COLUMNS = [
+  { code: 'PALKA-01', label: 'Palka 01' },
+  { code: 'PALKA-02', label: 'Palka 02' },
+  { code: 'PALKA-03', label: 'Palka 03' },
+  { code: 'PALKA-04', label: 'Palka 04' },
+  { code: 'PALKA-05', label: 'Palka 05' },
+  { code: 'PALKA-06', label: 'Palka 06' },
+  { code: 'PALKA-07', label: 'Palka 07' },
+  { code: 'PALKA-08', label: 'Palka 08' },
+];
+
+function normalizePalkaCode(item, tanksList = []) {
+  let code = String(item?.tank_code || '').toUpperCase().trim();
+  if (!code && (item?.tank_id || item?.tank)) {
+    const matched = tanksList.find((t) => String(t.id) === String(item.tank_id || item.tank));
+    if (matched?.code) code = String(matched.code).toUpperCase().trim();
+  }
+  const match = code.match(/PALKA[-_\s]*0?([1-8])\b/i);
+  if (match) {
+    return `PALKA-0${match[1]}`;
+  }
+  const nameStr = String(item?.tank_name || '').toUpperCase();
+  const nameMatch = nameStr.match(/PALKA[-_\s]*0?([1-8])\b/i);
+  if (nameMatch) {
+    return `PALKA-0${nameMatch[1]}`;
+  }
+  return null;
+}
+
+/**
+ * Membangun Worksheet "Agregasi Per Tanggal" (1 Row = 1 Tanggal)
+ * Kolom: PALKA-01 s/d PALKA-08 (Volume L), Akumulasi Total, Selisih Antar Tanggal,
+ * Selisih START vs END Kemarin, serta tabel kedua untuk Tinggi Sounding (cm).
+ */
+function buildDailyPalkaAggregationSheet(calculations = [], tanksList = []) {
+  const ws = {};
+  const merges = [];
+  let r = 0;
+  const maxCols = 14; // Kolom A (0) s/d O (14)
+
+  // Kelompokkan seluruh transaksi per tanggal (YYYY-MM-DD)
+  const byDate = new Map();
+  (calculations || []).forEach((calc) => {
+    const d = calc?.calculation_date;
+    if (!d) return;
+    if (!byDate.has(d)) byDate.set(d, []);
+    byDate.get(d).push(calc);
+  });
+
+  // Urutkan tanggal secara kronologis (terlama -> terbaru) agar selisih antar tanggal mengalir ke bawah
+  const sortedDates = Array.from(byDate.keys()).sort((a, b) => String(a).localeCompare(String(b)));
+
+  // Bangun data 1 baris per tanggal
+  const dailyRows = sortedDates.map((dateStr) => {
+    const recs = byDate.get(dateStr) || [];
+
+    // Sortir terbaru di tanggal tersebut
+    const sortDesc = (arr) =>
+      [...arr].sort((a, b) => {
+        const tCmp = String(b.calculation_time || '').localeCompare(String(a.calculation_time || ''));
+        if (tCmp !== 0) return tCmp;
+        if ((b.shift || 0) !== (a.shift || 0)) return (b.shift || 0) - (a.shift || 0);
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      });
+
+    const endRecs = sortDesc(recs.filter((c) => (c.sounding_type || 'START').toUpperCase() === 'END'));
+    const startRecs = sortDesc(recs.filter((c) => (c.sounding_type || 'START').toUpperCase() === 'START'));
+
+    // Acuan harian: utamakan END terbaru di tanggal tsb (posisi akhir hari), fallback ke START terbaru
+    const primaryRec = endRecs[0] || startRecs[0] || sortDesc(recs)[0];
+    const primaryType = (primaryRec?.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START';
+
+    // Hitung volume & cm per palka (PALKA-01 .. PALKA-08)
+    const palkaVolumes = {};
+    const palkaCms = {};
+    PALKA_COLUMNS.forEach((p) => {
+      palkaVolumes[p.code] = 0;
+      palkaCms[p.code] = 0;
+    });
+
+    (primaryRec?.items || []).forEach((item) => {
+      const pCode = normalizePalkaCode(item, tanksList);
+      if (pCode && pCode in palkaVolumes) {
+        const cmVal = parseFloat(item.sounding_cm) || 0;
+        let volVal = Number(item.volume_liters);
+        if (isNaN(volVal)) {
+          const matchedTank = tanksList.find((t) => String(t.code || '').toUpperCase() === pCode);
+          volVal = matchedTank ? storageService.calculateTankVolume(matchedTank, cmVal) : 0;
+        }
+        palkaCms[pCode] = Math.round(cmVal * 100) / 100;
+        palkaVolumes[pCode] = Math.round(volVal * 100) / 100;
+      }
+    });
+
+    const totalPalkaLiters = Math.round(
+      PALKA_COLUMNS.reduce((acc, p) => acc + (palkaVolumes[p.code] || 0), 0) * 100
+    ) / 100;
+    const totalPalkaCm = Math.round(
+      PALKA_COLUMNS.reduce((acc, p) => acc + (palkaCms[p.code] || 0), 0) * 100
+    ) / 100;
+
+    // Cek selisih START hari ini vs END kemarin (jika ada START di tanggal ini)
+    const startForCheck = startRecs[0] || null;
+    const crossDayVar = startForCheck
+      ? storageService.getCrossDayVariance(startForCheck, calculations)
+      : null;
+
+    const sesiLabel =
+      endRecs.length > 0 && startRecs.length > 0
+        ? `END ${primaryRec.calculation_time || '-'} (${recs.length} sesi)`
+        : `${primaryType} ${primaryRec?.calculation_time || '-'}`;
+
+    return {
+      date: dateStr,
+      sesiLabel,
+      primaryType,
+      palkaVolumes,
+      palkaCms,
+      totalPalkaLiters,
+      totalPalkaCm,
+      crossDayVar,
+    };
+  });
+
+  // ==========================================
+  // BANNER UTAMA
+  // ==========================================
+  setCell(ws, r, 0, 'TABEL AGREGASI SOUNDING PALKA PER TANGGAL (PALKA-01 S/D PALKA-08)', {
+    fill: { fgColor: { rgb: COLORS.navyDark } },
+    font: { name: 'Calibri', sz: 14, bold: true, color: { rgb: COLORS.white } },
+    alignment: { horizontal: 'center', vertical: 'center' },
+  });
+  merges.push({ s: { r, c: 0 }, e: { r, c: maxCols } });
+  formatMergeRange(ws, r, 0, r, maxCols, { fill: { fgColor: { rgb: COLORS.navyDark } }, border: BORDERS.thin });
+  r++;
+
+  setCell(
+    ws,
+    r,
+    0,
+    `1 Baris = 1 Tanggal • Total ${dailyRows.length} Tanggal Terdata • Akumulasi Volume (Liter) & Selisih Antar Tanggal • Dicetak: ${new Date().toLocaleString('id-ID')}`,
+    {
+      fill: { fgColor: { rgb: COLORS.navyMedium } },
+      font: { name: 'Calibri', sz: 10, italic: true, color: { rgb: COLORS.skyText } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+    }
+  );
+  merges.push({ s: { r, c: 0 }, e: { r, c: maxCols } });
+  formatMergeRange(ws, r, 0, r, maxCols, { fill: { fgColor: { rgb: COLORS.navyMedium } }, border: BORDERS.thin });
+  r += 2;
+
+  // ==========================================
+  // TABEL 1: AGREGASI VOLUME (LITER) PER TANGGAL
+  // ==========================================
+  setCell(ws, r, 0, '  1. TABEL AGREGASI VOLUME PER PALKA (LITER) & SELISIH ANTAR TANGGAL', {
+    fill: { fgColor: { rgb: COLORS.blueHeader } },
+    font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: COLORS.white } },
+    alignment: { horizontal: 'left', vertical: 'center' },
+  });
+  merges.push({ s: { r, c: 0 }, e: { r, c: maxCols } });
+  formatMergeRange(ws, r, 0, r, maxCols, { fill: { fgColor: { rgb: COLORS.blueHeader } }, border: BORDERS.thin });
+  r++;
+
+  // Header 2 baris: Baris 1 (Kode PALKA-01..08), Baris 2 (Nama Palka 01..08)
+  const hRow1 = r;
+  const hRow2 = r + 1;
+
+  const fixedColsLeft = [
+    { col: 0, text: 'No' },
+    { col: 1, text: 'Tanggal' },
+    { col: 2, text: 'Sesi Acuan' },
+  ];
+  fixedColsLeft.forEach((fc) => {
+    setCell(ws, hRow1, fc.col, fc.text, {
+      fill: { fgColor: { rgb: COLORS.navyMedium } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+      border: BORDERS.header,
+    });
+    merges.push({ s: { r: hRow1, c: fc.col }, e: { r: hRow2, c: fc.col } });
+    formatMergeRange(ws, hRow1, fc.col, hRow2, fc.col, {
+      fill: { fgColor: { rgb: COLORS.navyMedium } },
+      border: BORDERS.header,
+    });
+  });
+
+  PALKA_COLUMNS.forEach((p, idx) => {
+    const c = 3 + idx;
+    setCell(ws, hRow1, c, p.code, {
+      fill: { fgColor: { rgb: COLORS.skyPrimary } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: BORDERS.thin,
+    });
+    setCell(ws, hRow2, c, `${p.label} (L)`, {
+      fill: { fgColor: { rgb: COLORS.skyLight } },
+      font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: COLORS.blueHeader } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: BORDERS.header,
+    });
+  });
+
+  const fixedColsRight = [
+    { col: 11, text: 'Akumulasi Total (L)', bg: COLORS.emeraldHeader },
+    { col: 12, text: 'Selisih Antar Tanggal (L)', bg: '9A3412' },
+    { col: 13, text: 'Selisih START vs END Kemarin (L)', bg: '991B1B' },
+    { col: 14, text: 'Keterangan Perubahan', bg: COLORS.navyMedium },
+  ];
+  fixedColsRight.forEach((fc) => {
+    setCell(ws, hRow1, fc.col, fc.text, {
+      fill: { fgColor: { rgb: fc.bg } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+      border: BORDERS.header,
+    });
+    merges.push({ s: { r: hRow1, c: fc.col }, e: { r: hRow2, c: fc.col } });
+    formatMergeRange(ws, hRow1, fc.col, hRow2, fc.col, {
+      fill: { fgColor: { rgb: fc.bg } },
+      border: BORDERS.header,
+    });
+  });
+  r += 2;
+
+  // Isi Data Volume Per Tanggal
+  let prevTotalLiters = null;
+  let totalDiffAllDates = 0;
+
+  if (dailyRows.length === 0) {
+    setCell(ws, r, 0, 'Belum ada data transaksi sounding untuk diagregasi.', {
+      fill: { fgColor: { rgb: COLORS.grayBg } },
+      font: { name: 'Calibri', sz: 10, italic: true, color: { rgb: COLORS.textMuted } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: BORDERS.tableCell,
+    });
+    merges.push({ s: { r, c: 0 }, e: { r, c: maxCols } });
+    formatMergeRange(ws, r, 0, r, maxCols, { fill: { fgColor: { rgb: COLORS.grayBg } }, border: BORDERS.tableCell });
+    r++;
+  } else {
+    dailyRows.forEach((row, idx) => {
+      const isAlt = idx % 2 === 1;
+      const baseBg = isAlt ? COLORS.grayBg : COLORS.white;
+
+      const diffFromPrev =
+        prevTotalLiters === null
+          ? null
+          : Math.round((row.totalPalkaLiters - prevTotalLiters) * 100) / 100;
+      if (diffFromPrev !== null) {
+        totalDiffAllDates = Math.round((totalDiffAllDates + diffFromPrev) * 100) / 100;
+      }
+
+      setCell(ws, r, 0, idx + 1, {
+        fill: { fgColor: { rgb: baseBg } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(ws, r, 1, row.date, {
+        fill: { fgColor: { rgb: baseBg } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+      setCell(ws, r, 2, row.sesiLabel, {
+        fill: { fgColor: { rgb: row.primaryType === 'END' ? 'FEF3C7' : COLORS.emeraldLight } },
+        font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: row.primaryType === 'END' ? 'B45309' : COLORS.emeraldText } },
+        alignment: { horizontal: 'center', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+
+      // Nilai per PALKA-01 .. PALKA-08
+      PALKA_COLUMNS.forEach((p, pIdx) => {
+        const val = row.palkaVolumes[p.code] || 0;
+        setCell(ws, r, 3 + pIdx, val, {
+          fill: { fgColor: { rgb: baseBg } },
+          font: { name: 'Calibri', sz: 10, color: { rgb: val > 0 ? COLORS.textDark : COLORS.textMuted } },
+          alignment: { horizontal: 'right', vertical: 'center' },
+          border: BORDERS.tableCell,
+          numFmt: '#,##0.00',
+        });
+      });
+
+      // Akumulasi Total Palka
+      setCell(ws, r, 11, row.totalPalkaLiters, {
+        fill: { fgColor: { rgb: COLORS.emeraldLight } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.emeraldText } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.tableCell,
+        numFmt: '#,##0.00',
+      });
+
+      // Selisih Antar Tanggal (Hari Ini - Tanggal Sebelumnya)
+      if (diffFromPrev === null) {
+        setCell(ws, r, 12, '-', {
+          fill: { fgColor: { rgb: baseBg } },
+          font: { name: 'Calibri', sz: 10, color: { rgb: COLORS.textMuted } },
+          alignment: { horizontal: 'center', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+      } else {
+        const isNeg = diffFromPrev < 0;
+        const isPos = diffFromPrev > 0;
+        setCell(ws, r, 12, diffFromPrev, {
+          fill: { fgColor: { rgb: isNeg ? COLORS.redLight : isPos ? COLORS.skyLight : COLORS.emeraldLight } },
+          font: {
+            name: 'Calibri',
+            sz: 10,
+            bold: true,
+            color: { rgb: isNeg ? COLORS.redText : isPos ? COLORS.skyPrimary : COLORS.emeraldText },
+          },
+          alignment: { horizontal: 'right', vertical: 'center' },
+          border: BORDERS.tableCell,
+          numFmt: '+#,##0.00;-#,##0.00;0.00',
+        });
+      }
+
+      // Selisih START vs END Kemarin
+      if (row.crossDayVar) {
+        setCell(ws, r, 13, row.crossDayVar.diffLiters, {
+          fill: { fgColor: { rgb: row.crossDayVar.hasDiscrepancy ? COLORS.redLight : COLORS.emeraldLight } },
+          font: {
+            name: 'Calibri',
+            sz: 10,
+            bold: true,
+            color: { rgb: row.crossDayVar.hasDiscrepancy ? COLORS.redText : COLORS.emeraldText },
+          },
+          alignment: { horizontal: 'right', vertical: 'center' },
+          border: BORDERS.tableCell,
+          numFmt: '+#,##0.00;-#,##0.00;0.00',
+        });
+      } else {
+        setCell(ws, r, 13, '-', {
+          fill: { fgColor: { rgb: baseBg } },
+          font: { name: 'Calibri', sz: 10, color: { rgb: COLORS.textMuted } },
+          alignment: { horizontal: 'center', vertical: 'center' },
+          border: BORDERS.tableCell,
+        });
+      }
+
+      // Keterangan perubahan
+      let statusDesc = 'Tanggal Awal (Baseline)';
+      if (diffFromPrev !== null) {
+        if (diffFromPrev < 0) {
+          statusDesc = `Berkurang ${Math.abs(diffFromPrev).toLocaleString('id-ID')} L dari tanggal sebelumnya`;
+        } else if (diffFromPrev > 0) {
+          statusDesc = `Bertambah +${diffFromPrev.toLocaleString('id-ID')} L dari tanggal sebelumnya`;
+        } else {
+          statusDesc = 'Stabil / Tidak berubah (0 L)';
+        }
+      }
+      setCell(ws, r, 14, statusDesc, {
+        fill: { fgColor: { rgb: baseBg } },
+        font: { name: 'Calibri', sz: 9, color: { rgb: COLORS.textMuted } },
+        alignment: { horizontal: 'left', vertical: 'center' },
+        border: BORDERS.tableCell,
+      });
+
+      prevTotalLiters = row.totalPalkaLiters;
+      r++;
+    });
+
+    // Baris Ringkasan (Rata-rata Volume & Perubahan Netto)
+    const countDays = dailyRows.length;
+    setCell(ws, r, 0, `RINGKASAN (${countDays} TANGGAL) — RATA-RATA / NETTO`, {
+      fill: { fgColor: { rgb: COLORS.emeraldHeader } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'right', vertical: 'center' },
+      border: BORDERS.total,
+    });
+    merges.push({ s: { r, c: 0 }, e: { r, c: 2 } });
+    formatMergeRange(ws, r, 0, r, 2, { fill: { fgColor: { rgb: COLORS.emeraldHeader } }, border: BORDERS.total });
+
+    PALKA_COLUMNS.forEach((p, pIdx) => {
+      const avgVol =
+        Math.round(
+          (dailyRows.reduce((acc, row) => acc + (row.palkaVolumes[p.code] || 0), 0) / countDays) * 100
+        ) / 100;
+      setCell(ws, r, 3 + pIdx, avgVol, {
+        fill: { fgColor: { rgb: COLORS.emeraldDark } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.total,
+        numFmt: '#,##0.00',
+      });
+    });
+
+    const avgTotal =
+      Math.round(
+        (dailyRows.reduce((acc, row) => acc + row.totalPalkaLiters, 0) / countDays) * 100
+      ) / 100;
+    setCell(ws, r, 11, avgTotal, {
+      fill: { fgColor: { rgb: COLORS.emeraldDark } },
+      font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'right', vertical: 'center' },
+      border: BORDERS.total,
+      numFmt: '#,##0.00',
+    });
+    setCell(ws, r, 12, totalDiffAllDates, {
+      fill: { fgColor: { rgb: '9A3412' } },
+      font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'right', vertical: 'center' },
+      border: BORDERS.total,
+      numFmt: '+#,##0.00;-#,##0.00;0.00',
+    });
+    setCell(ws, r, 13, 'Netto Perubahan', {
+      fill: { fgColor: { rgb: COLORS.emeraldHeader } },
+      font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: BORDERS.total,
+    });
+    setCell(ws, r, 14, 'Kolom Palka & Akumulasi = Rata-rata; Selisih = Netto Total', {
+      fill: { fgColor: { rgb: COLORS.emeraldHeader } },
+      font: { name: 'Calibri', sz: 9, italic: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'left', vertical: 'center' },
+      border: BORDERS.total,
+    });
+    r += 3;
+  }
+
+  // ==========================================
+  // TABEL 2: AGREGASI TINGGI SOUNDING (CM) PER TANGGAL
+  // ==========================================
+  setCell(ws, r, 0, '  2. TABEL AGREGASI TINGGI SOUNDING PER PALKA (CM) & SELISIH ANTAR TANGGAL', {
+    fill: { fgColor: { rgb: COLORS.tealHeader } },
+    font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: COLORS.white } },
+    alignment: { horizontal: 'left', vertical: 'center' },
+  });
+  merges.push({ s: { r, c: 0 }, e: { r, c: maxCols } });
+  formatMergeRange(ws, r, 0, r, maxCols, { fill: { fgColor: { rgb: COLORS.tealHeader } }, border: BORDERS.thin });
+  r++;
+
+  const cmHeaders = [
+    'No',
+    'Tanggal',
+    'Sesi Acuan',
+    ...PALKA_COLUMNS.map((p) => `${p.code} (cm)`),
+    'Total Tinggi (cm)',
+    'Selisih Tinggi Antar Tanggal (cm)',
+    'Selisih START vs END (cm)',
+    'Keterangan (cm)',
+  ];
+  cmHeaders.forEach((txt, cIdx) => {
+    setCell(ws, r, cIdx, txt, {
+      fill: { fgColor: { rgb: COLORS.navyMedium } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.white } },
+      alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+      border: BORDERS.header,
+    });
+  });
+  r++;
+
+  let prevTotalCm = null;
+  dailyRows.forEach((row, idx) => {
+    const baseBg = idx % 2 === 1 ? COLORS.grayBg : COLORS.white;
+    const diffCm =
+      prevTotalCm === null ? null : Math.round((row.totalPalkaCm - prevTotalCm) * 100) / 100;
+
+    setCell(ws, r, 0, idx + 1, { fill: { fgColor: { rgb: baseBg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+    setCell(ws, r, 1, row.date, { fill: { fgColor: { rgb: baseBg } }, font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+    setCell(ws, r, 2, row.sesiLabel, { fill: { fgColor: { rgb: baseBg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+
+    PALKA_COLUMNS.forEach((p, pIdx) => {
+      setCell(ws, r, 3 + pIdx, row.palkaCms[p.code] || 0, {
+        fill: { fgColor: { rgb: baseBg } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.tableCell,
+        numFmt: '#,##0.0',
+      });
+    });
+
+    setCell(ws, r, 11, row.totalPalkaCm, {
+      fill: { fgColor: { rgb: COLORS.tealLight } },
+      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '0F766E' } },
+      alignment: { horizontal: 'right', vertical: 'center' },
+      border: BORDERS.tableCell,
+      numFmt: '#,##0.0',
+    });
+
+    if (diffCm === null) {
+      setCell(ws, r, 12, '-', { fill: { fgColor: { rgb: baseBg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+    } else {
+      setCell(ws, r, 12, diffCm, {
+        fill: { fgColor: { rgb: diffCm < 0 ? COLORS.redLight : diffCm > 0 ? COLORS.skyLight : COLORS.emeraldLight } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: diffCm < 0 ? COLORS.redText : diffCm > 0 ? COLORS.skyPrimary : COLORS.emeraldText } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.tableCell,
+        numFmt: '+#,##0.0;-#,##0.0;0.0',
+      });
+    }
+
+    if (row.crossDayVar) {
+      setCell(ws, r, 13, row.crossDayVar.diffCm, {
+        fill: { fgColor: { rgb: row.crossDayVar.hasDiscrepancy ? COLORS.redLight : COLORS.emeraldLight } },
+        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: row.crossDayVar.hasDiscrepancy ? COLORS.redText : COLORS.emeraldText } },
+        alignment: { horizontal: 'right', vertical: 'center' },
+        border: BORDERS.tableCell,
+        numFmt: '+#,##0.0;-#,##0.0;0.0',
+      });
+    } else {
+      setCell(ws, r, 13, '-', { fill: { fgColor: { rgb: baseBg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDERS.tableCell });
+    }
+
+    setCell(
+      ws,
+      r,
+      14,
+      diffCm === null ? 'Tanggal Awal' : diffCm === 0 ? 'Tetap (0 cm)' : `${diffCm > 0 ? '+' : ''}${diffCm} cm`,
+      { fill: { fgColor: { rgb: baseBg } }, font: { name: 'Calibri', sz: 9, color: { rgb: COLORS.textMuted } }, alignment: { horizontal: 'left', vertical: 'center' }, border: BORDERS.tableCell }
+    );
+
+    prevTotalCm = row.totalPalkaCm;
+    r++;
+  });
+
+  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r, c: maxCols } });
+  ws['!merges'] = merges;
+  ws['!cols'] = [
+    { wch: 6 },  // No
+    { wch: 14 }, // Tanggal
+    { wch: 18 }, // Sesi Acuan
+    { wch: 14 }, // PALKA-01
+    { wch: 14 }, // PALKA-02
+    { wch: 14 }, // PALKA-03
+    { wch: 14 }, // PALKA-04
+    { wch: 14 }, // PALKA-05
+    { wch: 14 }, // PALKA-06
+    { wch: 14 }, // PALKA-07
+    { wch: 14 }, // PALKA-08
+    { wch: 20 }, // Akumulasi Total
+    { wch: 22 }, // Selisih Antar Tanggal
+    { wch: 24 }, // Selisih START vs END Kemarin
+    { wch: 36 }, // Keterangan
+  ];
+
+  return ws;
+}
+
 export const excelExportService = {
   /**
    * Export 1 Sesi Sounding dengan Border Warna Judul, Span, Tipe START/END, Selisih END Kemarin vs START Hari Ini,
@@ -862,6 +1398,11 @@ export const excelExportService = {
       XLSX.utils.book_append_sheet(wb, wsVar, 'Selisih END vs START');
     }
 
+    // SHEET AGREGASI PER TANGGAL (PALKA-01 s/d PALKA-08)
+    const aggSource = calcsList.some((c) => c.id === calc.id) ? calcsList : [calc, ...calcsList];
+    const wsAgg = buildDailyPalkaAggregationSheet(aggSource, tanksList);
+    XLSX.utils.book_append_sheet(wb, wsAgg, 'Agregasi Per Tanggal');
+
     // Trigger Download File Excel
     const safeDate = (calc.calculation_date || 'date').replace(/[^a-zA-Z0-9_-]/g, '-');
     const fileName = `VIMCS_Sounding_${safeDate}_${calcType}_Shift${calc.shift || 1}_${calc.id}.xlsx`;
@@ -1177,6 +1718,12 @@ export const excelExportService = {
     wsDiff['!cols'] = diffHeaders.map((h) => ({ wch: h.width }));
 
     XLSX.utils.book_append_sheet(wb, wsDiff, 'Selisih END vs START');
+
+    // ==========================================
+    // SHEET 3: AGREGASI PER TANGGAL (PALKA-01 s/d PALKA-08)
+    // ==========================================
+    const wsAgg = buildDailyPalkaAggregationSheet(calculations, tanksList);
+    XLSX.utils.book_append_sheet(wb, wsAgg, 'Agregasi Per Tanggal');
 
     // Trigger Download
     const fileName = `VIMCS_Rekap_Kalkulasi_Sounding_${new Date().toISOString().split('T')[0]}.xlsx`;
