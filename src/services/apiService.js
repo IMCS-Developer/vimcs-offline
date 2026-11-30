@@ -10,7 +10,7 @@ export const apiService = {
     const settings = storageService.getSettings();
     let url = (settings.api_base_url || import.meta.env.VITE_API_BASE_URL || PRODUCTION_API_URL).trim();
 
-    // Pastikan default selalu menuju IP server 103.15.226.184, TIDAK localhost, 127.0.0.X, atau 0.0.0.0
+    // Pastikan selalu menuju IP backend server 103.15.226.184, TIDAK localhost, 127.0.0.X, atau 0.0.0.0
     if (
       !url ||
       url.includes('127.0.0') ||
@@ -19,18 +19,6 @@ export const apiService = {
       url.includes('0.0.0.0')
     ) {
       url = PRODUCTION_API_URL;
-    }
-
-    // Jika berjalan di browser via HTTPS (misal Vercel https://...vercel.app)
-    if (typeof window !== 'undefined') {
-      const isHttps = window.location.protocol === 'https:';
-
-      // Jika aplikasi dibuka via HTTPS dan target backend masih http://,
-      // gunakan relative path '' agar request diarahkan via Vercel Serverless Proxy (/api/proxy.js)
-      // sehingga bebas dari pemblokiran Mixed Content & 405 Method Not Allowed pada POST
-      if (isHttps && url.startsWith('http://')) {
-        return '';
-      }
     }
 
     return url.replace(/\/+$/, '');
@@ -45,7 +33,7 @@ export const apiService = {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 4000);
 
-      const targetUrl = baseUrl ? `${baseUrl}/api/jetty-tanks/` : '/api/jetty-tanks/';
+      const targetUrl = `${baseUrl}/api/jetty-tanks/`;
       const response = await fetch(targetUrl, {
         method: 'GET',
         headers: { Accept: 'application/json' },
@@ -63,7 +51,7 @@ export const apiService = {
    */
   async testConnection() {
     const baseUrl = this.getBaseUrl();
-    const effectiveTarget = baseUrl ? `${baseUrl}/api/jetty-tanks/` : '/api/jetty-tanks/';
+    const effectiveTarget = `${baseUrl}/api/jetty-tanks/`;
     const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
 
     try {
@@ -81,9 +69,8 @@ export const apiService = {
         return {
           ok: true,
           status: response.status,
-          message: `Berhasil terhubung ke server Django (HTTP ${response.status})`,
+          message: `Berhasil terhubung langsung ke backend server (HTTP ${response.status})`,
           endpoint: effectiveTarget,
-          isProxy: baseUrl === '' && isHttps,
         };
       }
       return {
@@ -91,21 +78,19 @@ export const apiService = {
         status: response.status,
         message: `Server merespon dengan status error HTTP ${response.status}`,
         endpoint: effectiveTarget,
-        isProxy: baseUrl === '' && isHttps,
       };
     } catch (err) {
       let reason = err.message || 'Koneksi gagal';
       if (err.name === 'AbortError') {
         reason = 'Timeout: Server tidak merespon dalam 6 detik';
       } else if (isHttps && effectiveTarget.startsWith('http://')) {
-        reason = 'Mixed Content: Browser HP memblokir akses HTTP dari halaman HTTPS';
+        reason = 'Mixed Content: Browser memblokir koneksi HTTP langsung karena halaman dibuka via HTTPS (Vercel)';
       }
       return {
         ok: false,
         status: null,
         message: reason,
         endpoint: effectiveTarget,
-        isProxy: baseUrl === '' && isHttps,
       };
     }
   },

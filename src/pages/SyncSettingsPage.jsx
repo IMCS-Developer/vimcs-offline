@@ -159,8 +159,7 @@ export default function SyncSettingsPage({
             <div className="space-y-1">
               <div className="font-semibold">{testResult.message}</div>
               <div className="text-[11px] opacity-80 font-mono">
-                Target Endpoint: {testResult.endpoint || '(relative proxy)'}
-                {testResult.isProxy ? ' [via Vercel HTTPS Proxy]' : ''}
+                Target Endpoint: {testResult.endpoint}
               </div>
             </div>
           </div>
@@ -218,12 +217,12 @@ export default function SyncSettingsPage({
           </div>
         </div>
 
-        {/* HTTPS Mixed Content Security Notice */}
+        {/* HTTPS Mixed Content Notice */}
         {isHttps && (
-          <div className="p-3 bg-sky-50 border border-sky-100 rounded-lg text-xs text-sky-800 flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <div>
-              <span className="font-semibold">Koneksi Aman (HTTPS):</span> Permintaan API diarahkan secara otomatis melalui Reverse Proxy agar browser ponsel (Chrome/Safari) tidak memblokir koneksi HTTP ke server backend (Mixed Content Policy).
+              <span className="font-semibold">Info Protokol Browser (HTTPS &rarr; HTTP):</span> Aplikasi dibuka via HTTPS Vercel, sedangkan backend langsung dihubungi di <code className="font-mono bg-amber-100 px-1 py-0.5 rounded text-amber-900 font-bold">{PRODUCTION_API_URL}</code>. Jika browser HP memblokir panggilan data, buka pengaturan izin situs Chrome HP Anda lalu setel <em>"Insecure content"</em> ke <em>"Allow / Izinkan"</em>, atau pasang domain & SSL pada server backend.
             </div>
           </div>
         )}
