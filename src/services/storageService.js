@@ -1,9 +1,11 @@
 /**
  * VIMCS Offline Storage Service
  * Mengelola penyimpanan lokal di browser dengan persistensi LocalStorage.
- * Menyediakan data master tangki awal (seperti 1 cm = 66 L dan 1 cm = 67 L)
- * dan mendukung sinkronisasi dua arah dengan server Django.
+ * Menyediakan data master tangki jetty dan palka kapal (dengan tabel kalibrasi bertingkat)
+ * dan mendukung kalkulasi interpolasi sounding table serta sinkronisasi dua arah dengan Django backend.
  */
+
+import { PALKA_DEFAULT_TANKS } from './palkaSeedData';
 
 const STORAGE_KEYS = {
   TANKS: 'vimcs_jetty_tanks',
@@ -11,30 +13,36 @@ const STORAGE_KEYS = {
   SETTINGS: 'vimcs_settings',
 };
 
-const DEFAULT_TANKS = [
+const JETTY_DEFAULT_TANKS = [
   {
     id: 1,
     code: 'TK-JETTY-01',
     name: 'Tangki 1 (Jetty)',
+    calibration_type: 'LINEAR',
     liter_per_cm: 66.0,
     capacity_liters: 250000,
     is_active: true,
     display_order: 1,
-    notes: '',
+    notes: 'Tangki Utama Jetty Bulk Terminal 01 (1 cm = 66 Liter)',
     updated_at: new Date().toISOString(),
+    sounding_table: [],
   },
   {
     id: 2,
     code: 'TK-JETTY-02',
     name: 'Tangki 2 (Jetty)',
+    calibration_type: 'LINEAR',
     liter_per_cm: 67.0,
     capacity_liters: 250000,
     is_active: true,
     display_order: 2,
-    notes: '',
+    notes: 'Tangki Utama Jetty Bulk Terminal 02 (1 cm = 67 Liter)',
     updated_at: new Date().toISOString(),
+    sounding_table: [],
   },
 ];
+
+const DEFAULT_TANKS = [...JETTY_DEFAULT_TANKS, ...PALKA_DEFAULT_TANKS];
 
 const DEFAULT_SETTINGS = {
   api_base_url: import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000',
@@ -43,6 +51,108 @@ const DEFAULT_SETTINGS = {
 };
 
 export const storageService = {
+  // ==========================================
+  // KALKULASI & INTERPOLASI SOUNDING TANK
+  // ==========================================
+
+  /**
+   * Mengurai dan mengurutkan data tabel kalibrasi sounding
+   */
+  parseSoundingTable(soundingTable) {
+    if (!Array.isArray(soundingTable) || soundingTable.length === 0) return [];
+    const table = [];
+    for (const item of soundingTable) {
+      if (item && typeof item === 'object') {
+        const cm = parseFloat(item.cm ?? item[0]);
+        const vol = parseFloat(item.volume ?? item.liter ?? item[1]);
+        if (!isNaN(cm) && !isNaN(vol)) {
+          table.push({ cm, volume: vol });
+        }
+      }
+    }
+    return table.sort((a, b) => a.cm - b.cm);
+  },
+
+  /**
+   * Menghitung volume liter dari tangki berdasarkan tinggi sounding (cm).
+   * Mendukung mode TABLE (interpolasi linear antar titik tera) dan LINEAR (cm * liter_per_cm).
+   */
+  calculateTankVolume(tank, soundingCm) {
+    const cm = parseFloat(soundingCm) || 0;
+    if (cm <= 0) return 0;
+
+    if (tank?.calibration_type === 'TABLE' && tank?.sounding_table) {
+      const table = this.parseSoundingTable(tank.sounding_table);
+      if (table.length > 0) {
+        // 1. Di bawah batas minimal tabel (ekstrapolasi proporsional)
+        if (cm <= table[0].cm) {
+          const rate = table[0].cm > 0 ? table[0].volume / table[0].cm : 0;
+          return Math.round(cm * rate * 100) / 100;
+        }
+
+        // 2. Di atas batas maksimal tabel (ekstrapolasi laju interval terakhir)
+        if (cm >= table[table.length - 1].cm) {
+          const last = table[table.length - 1];
+          if (table.length >= 2) {
+            const prev = table[table.length - 2];
+            const rate = (last.volume - prev.volume) / (last.cm - prev.cm);
+            return Math.round((last.volume + (cm - last.cm) * rate) * 100) / 100;
+          }
+          const rate = last.cm > 0 ? last.volume / last.cm : 0;
+          return Math.round((last.volume + (cm - last.cm) * rate) * 100) / 100;
+        }
+
+        // 3. Interpolasi linear antara dua titik tera terdekat
+        for (let i = 0; i < table.length - 1; i++) {
+          const p1 = table[i];
+          const p2 = table[i + 1];
+          if (cm >= p1.cm && cm <= p2.cm) {
+            if (p2.cm === p1.cm) return Math.round(p1.volume * 100) / 100;
+            const fraction = (cm - p1.cm) / (p2.cm - p1.cm);
+            const vol = p1.volume + fraction * (p2.volume - p1.volume);
+            return Math.round(vol * 100) / 100;
+          }
+        }
+      }
+    }
+
+    // Fallback mode linear (faktor tetap)
+    const factor = parseFloat(tank?.liter_per_cm) || 0;
+    return Math.round(cm * factor * 100) / 100;
+  },
+
+  /**
+   * Menghitung nilai laju tera efektif per cm (Delta V / Delta h) pada titik sounding tertentu
+   */
+  getEffectiveLiterPerCm(tank, soundingCm) {
+    const cm = parseFloat(soundingCm) || 0;
+    if (tank?.calibration_type === 'TABLE' && tank?.sounding_table) {
+      const table = this.parseSoundingTable(tank.sounding_table);
+      if (table.length > 0) {
+        if (cm <= table[0].cm) {
+          return table[0].cm > 0 ? Math.round((table[0].volume / table[0].cm) * 100) / 100 : 0;
+        }
+        if (cm >= table[table.length - 1].cm) {
+          if (table.length >= 2) {
+            const last = table[table.length - 1];
+            const prev = table[table.length - 2];
+            return Math.round(((last.volume - prev.volume) / (last.cm - prev.cm)) * 100) / 100;
+          }
+          return Math.round((table[table.length - 1].volume / table[table.length - 1].cm) * 100) / 100;
+        }
+        for (let i = 0; i < table.length - 1; i++) {
+          const p1 = table[i];
+          const p2 = table[i + 1];
+          if (cm >= p1.cm && cm <= p2.cm) {
+            return p2.cm > p1.cm ? Math.round(((p2.volume - p1.volume) / (p2.cm - p1.cm)) * 100) / 100 : 0;
+          }
+        }
+      }
+    }
+
+    return parseFloat(tank?.liter_per_cm) || 0;
+  },
+
   // ==========================================
   // MASTER TANGKI (CRUD OFFLINE)
   // ==========================================
@@ -53,11 +163,25 @@ export const storageService = {
         this.saveTanks(DEFAULT_TANKS);
         return DEFAULT_TANKS;
       }
-      const parsed = JSON.parse(data);
+      let parsed = JSON.parse(data);
       if (!Array.isArray(parsed) || parsed.length === 0) {
         this.saveTanks(DEFAULT_TANKS);
         return DEFAULT_TANKS;
       }
+
+      // Pastikan palka default otomatis tersedia jika belum ada di storage lokal
+      const existingCodes = new Set(parsed.map((t) => (t.code || '').toUpperCase()));
+      let needSave = false;
+      DEFAULT_TANKS.forEach((defTank) => {
+        if (!existingCodes.has(defTank.code.toUpperCase())) {
+          parsed.push(defTank);
+          needSave = true;
+        }
+      });
+      if (needSave) {
+        this.saveTanks(parsed);
+      }
+
       return parsed.sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
     } catch (e) {
       console.error('Error reading tanks from localStorage:', e);
@@ -126,10 +250,12 @@ export const storageService = {
     const tanks = this.getTanks();
     const cleanTank = {
       ...tank,
+      calibration_type: tank.calibration_type || (tank.sounding_table?.length > 0 ? 'TABLE' : 'LINEAR'),
       liter_per_cm: parseFloat(tank.liter_per_cm) || 0,
       capacity_liters: parseFloat(tank.capacity_liters) || 0,
       display_order: parseInt(tank.display_order, 10) || 0,
       is_active: Boolean(tank.is_active),
+      sounding_table: Array.isArray(tank.sounding_table) ? tank.sounding_table : [],
       updated_at: new Date().toISOString(),
     };
 
@@ -185,16 +311,29 @@ export const storageService = {
     const calculations = this.getCalculations();
     const now = new Date();
 
-    // Hitung ulang per item dan total akumulasi
+    // Hitung ulang per item dan total akumulasi menggunakan kalibrasi tangki
     let totalCm = 0;
     let totalLiters = 0;
     const summaries = [];
     const allTanks = this.getTanks();
 
     const calculatedItems = (data.items || []).map((item) => {
+      // Cari tangki terkait
+      let matchedTank = allTanks.find(
+        (t) =>
+          t.id === (item.tank_id || item.tank) ||
+          (item.tank_code && t.code && t.code.toUpperCase() === item.tank_code.toUpperCase())
+      );
+
       const cm = parseFloat(item.sounding_cm) || 0;
-      const factor = parseFloat(item.liter_per_cm) || 0;
-      const vol = Math.round(cm * factor * 100) / 100;
+      // Gunakan kalkulasi cerdas interpolasi jika mode TABLE
+      const vol = matchedTank
+        ? this.calculateTankVolume(matchedTank, cm)
+        : Math.round(cm * (parseFloat(item.liter_per_cm) || 0) * 100) / 100;
+
+      const factor = matchedTank
+        ? this.getEffectiveLiterPerCm(matchedTank, cm)
+        : (parseFloat(item.liter_per_cm) || 0);
 
       totalCm += cm;
       totalLiters += vol;
@@ -202,11 +341,6 @@ export const storageService = {
       // Pastikan tank_id mengutamakan ID numerik jika master tangki sudah memilikinya
       let tankId = item.tank_id;
       if (typeof tankId !== 'number') {
-        const matchedTank = allTanks.find(
-          (t) =>
-            t.id === tankId ||
-            (item.tank_code && t.code && t.code.toUpperCase() === item.tank_code.toUpperCase())
-        );
         if (matchedTank && typeof matchedTank.id === 'number') {
           tankId = matchedTank.id;
         } else if (matchedTank && typeof matchedTank.server_id === 'number') {
@@ -214,7 +348,7 @@ export const storageService = {
         }
       }
 
-      const tankCode = item.tank_code || `TK-${tankId || 'X'}`;
+      const tankCode = item.tank_code || matchedTank?.code || `TK-${tankId || 'X'}`;
       const volFormatted = vol.toLocaleString('id-ID', { maximumFractionDigits: 0 });
       const cmFormatted = cm.toLocaleString('id-ID', { maximumFractionDigits: 1 });
       summaries.push(`${tankCode}: ${cmFormatted} cm (${volFormatted} L)`);

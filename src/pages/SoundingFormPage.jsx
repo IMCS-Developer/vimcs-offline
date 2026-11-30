@@ -8,6 +8,7 @@ import {
   Layers,
   RotateCcw,
 } from 'lucide-react';
+import { storageService } from '../services/storageService';
 
 export default function SoundingFormPage({
   tanks,
@@ -93,15 +94,15 @@ export default function SoundingFormPage({
     }));
   };
 
-  // Kalkulasi Live Real-time
+  // Kalkulasi Live Real-time (mendukung interpolasi Tabel Sounding & Linear)
   let grandTotalCm = 0;
   let grandTotalLiters = 0;
 
   const calculatedRows = activeTanks.map((tank) => {
     const rawCm = tankInputs[tank.id]?.sounding_cm;
     const cm = parseFloat(rawCm) || 0;
-    const factor = parseFloat(tank.liter_per_cm) || 0;
-    const vol = Math.round(cm * factor * 100) / 100;
+    const vol = storageService.calculateTankVolume(tank, cm);
+    const factor = storageService.getEffectiveLiterPerCm(tank, cm);
 
     grandTotalCm += cm;
     grandTotalLiters += vol;
@@ -371,9 +372,23 @@ export default function SoundingFormPage({
                   </td>
 
                   <td className="py-3 px-3">
-                    <span className="font-mono font-semibold text-sky-700 bg-sky-50 px-2 py-1 rounded text-xs border border-sky-100">
-                      1 cm = {row.factor} L
-                    </span>
+                    {row.tank.calibration_type === 'TABLE' ? (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-mono font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded text-xs border border-purple-200 inline-flex items-center gap-1 w-fit">
+                          <span>📊 Tabel Tera</span>
+                          <span className="text-[10px] text-purple-500 font-normal">({row.tank.sounding_table?.length || 0} pts)</span>
+                        </span>
+                        {row.cm > 0 && (
+                          <span className="text-[11px] text-slate-500 font-mono">
+                            1 cm ≈ {row.factor.toFixed(1)} L
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="font-mono font-semibold text-sky-700 bg-sky-50 px-2 py-1 rounded text-xs border border-sky-100">
+                        1 cm = {row.factor} L
+                      </span>
+                    )}
                   </td>
 
                   <td className="py-3 px-3">
@@ -435,9 +450,15 @@ export default function SoundingFormPage({
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className="text-xs font-mono font-semibold text-sky-700 bg-white px-2 py-1 rounded border border-sky-200">
-                    1 cm = {row.factor} L
-                  </span>
+                  {row.tank.calibration_type === 'TABLE' ? (
+                    <span className="text-xs font-mono font-semibold text-purple-700 bg-purple-50 px-2 py-1 rounded border border-purple-200 inline-block">
+                      📊 {row.cm > 0 ? `1 cm ≈ ${row.factor.toFixed(1)} L` : 'Tabel Tera'}
+                    </span>
+                  ) : (
+                    <span className="text-xs font-mono font-semibold text-sky-700 bg-white px-2 py-1 rounded border border-sky-200">
+                      1 cm = {row.factor} L
+                    </span>
+                  )}
                 </div>
               </div>
 
