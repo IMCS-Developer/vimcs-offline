@@ -452,14 +452,24 @@ export default function SoundingFormPage({
                     <td className="py-3 px-3">
                       {row.tank.calibration_type === 'TABLE' ? (
                         <div className="flex flex-col gap-0.5">
-                          <span className="font-mono font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded text-xs border border-purple-200 inline-flex items-center gap-1 w-fit">
-                            <Table className="w-3 h-3" />
-                            <span>Tabel Tera</span>
-                            <span className="text-[10px] text-purple-500 font-normal">
-                              ({row.tank.sounding_table?.length || 0} pts)
+                          {row.cm > 0 ? (
+                            row.details.is_exact ? (
+                              <span className="font-mono font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded text-xs border border-emerald-200 inline-flex items-center gap-1 w-fit">
+                                <Table className="w-3 h-3" />
+                                <span>Persis Master</span>
+                              </span>
+                            ) : (
+                              <span className="font-mono font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded text-xs border border-rose-200 inline-flex items-center gap-1 w-fit">
+                                <span>⚠️ Tidak di Master (0 L)</span>
+                              </span>
+                            )
+                          ) : (
+                            <span className="font-mono font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded text-xs border border-purple-200 inline-flex items-center gap-1 w-fit">
+                              <Table className="w-3 h-3" />
+                              <span>Tabel Tera ({row.tank.sounding_table?.length || 0} pts)</span>
                             </span>
-                          </span>
-                          {row.cm > 0 && (
+                          )}
+                          {row.cm > 0 && row.details.is_exact && (
                             <span className="text-[11px] text-slate-500 font-mono">
                               1 cm ≈ {row.factor.toFixed(1)} L
                             </span>
@@ -492,7 +502,13 @@ export default function SoundingFormPage({
                     </td>
 
                     <td className="py-3 px-3">
-                      <div className="font-mono text-sm font-bold text-emerald-600 bg-emerald-50/60 px-2.5 py-1 rounded border border-emerald-100 inline-block">
+                      <div className={`font-mono text-sm font-bold px-2.5 py-1 rounded border inline-block ${
+                        row.vol > 0
+                          ? 'text-emerald-600 bg-emerald-50/60 border-emerald-100'
+                          : row.cm > 0 && row.tank.calibration_type === 'TABLE'
+                          ? 'text-rose-600 bg-rose-50/60 border-rose-200'
+                          : 'text-slate-500 bg-slate-50 border-slate-200'
+                      }`}>
                         {row.vol.toLocaleString('id-ID')} L
                       </div>
                     </td>
@@ -557,9 +573,21 @@ export default function SoundingFormPage({
                 </div>
                 <div className="text-right">
                   {row.tank.calibration_type === 'TABLE' ? (
-                    <span className="text-xs font-mono font-semibold text-purple-700 bg-purple-50 px-2 py-1 rounded border border-purple-200 inline-block">
-                      📊 {row.cm > 0 ? `1 cm ≈ ${row.factor.toFixed(1)} L` : 'Tabel Tera'}
-                    </span>
+                    row.cm > 0 ? (
+                      row.details.is_exact ? (
+                        <span className="text-xs font-mono font-semibold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 inline-block">
+                          Persis Master
+                        </span>
+                      ) : (
+                        <span className="text-xs font-mono font-semibold text-rose-700 bg-rose-50 px-2 py-1 rounded border border-rose-200 inline-block">
+                          ⚠️ Tidak di Master (0 L)
+                        </span>
+                      )
+                    ) : (
+                      <span className="text-xs font-mono font-semibold text-purple-700 bg-purple-50 px-2 py-1 rounded border border-purple-200 inline-block">
+                        Tabel Tera
+                      </span>
+                    )
                   ) : (
                     <span className="text-xs font-mono font-semibold text-sky-700 bg-white px-2 py-1 rounded border border-sky-200">
                       1 cm = {row.factor} L
@@ -595,7 +623,13 @@ export default function SoundingFormPage({
                   <label className="block text-xs font-medium text-slate-600 mb-1">
                     Hasil Volume
                   </label>
-                  <div className="font-mono text-sm font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5 text-right">
+                  <div className={`font-mono text-sm font-bold border rounded-lg px-3 py-1.5 text-right ${
+                    row.vol > 0
+                      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                      : row.cm > 0 && row.tank.calibration_type === 'TABLE'
+                      ? 'text-rose-600 bg-rose-50 border-rose-200'
+                      : 'text-slate-500 bg-slate-50 border-slate-200'
+                  }`}>
                     {row.vol.toLocaleString('id-ID')} L
                   </div>
                 </div>

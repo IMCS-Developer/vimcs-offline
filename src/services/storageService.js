@@ -76,7 +76,8 @@ export const storageService = {
 
   /**
    * Menghitung volume liter dari tangki berdasarkan tinggi sounding (cm).
-   * Mendukung mode TABLE (interpolasi linear antar titik tera) dan LINEAR (cm * liter_per_cm).
+   * Ketentuan Master Palka (TABLE): Wajib sama persis dengan angka cm di master tabel tera.
+   * Jika tidak ada angka persis cm nya di master, tidak boleh interpolasi (0 kan saja liternya).
    */
   calculateTankVolume(tank, soundingCm) {
     const cm = parseFloat(soundingCm) || 0;
@@ -85,39 +86,18 @@ export const storageService = {
     if (tank?.calibration_type === 'TABLE' && tank?.sounding_table) {
       const table = this.parseSoundingTable(tank.sounding_table);
       if (table.length > 0) {
-        // 1. Di bawah batas minimal tabel (ekstrapolasi proporsional)
-        if (cm <= table[0].cm) {
-          const rate = table[0].cm > 0 ? table[0].volume / table[0].cm : 0;
-          return Math.round(cm * rate * 100) / 100;
+        // HANYA COCOK PERSIS: Jika tidak ada angka persis cm di tabel master palka, jangan kalkulasi (0 L)
+        const exactMatch = table.find((p) => Math.abs(p.cm - cm) < 0.0001);
+        if (exactMatch) {
+          return exactMatch.volume;
         }
-
-        // 2. Di atas batas maksimal tabel (ekstrapolasi laju interval terakhir)
-        if (cm >= table[table.length - 1].cm) {
-          const last = table[table.length - 1];
-          if (table.length >= 2) {
-            const prev = table[table.length - 2];
-            const rate = (last.volume - prev.volume) / (last.cm - prev.cm);
-            return Math.round((last.volume + (cm - last.cm) * rate) * 100) / 100;
-          }
-          const rate = last.cm > 0 ? last.volume / last.cm : 0;
-          return Math.round((last.volume + (cm - last.cm) * rate) * 100) / 100;
-        }
-
-        // 3. Interpolasi linear antara dua titik tera terdekat
-        for (let i = 0; i < table.length - 1; i++) {
-          const p1 = table[i];
-          const p2 = table[i + 1];
-          if (cm >= p1.cm && cm <= p2.cm) {
-            if (p2.cm === p1.cm) return Math.round(p1.volume * 100) / 100;
-            const fraction = (cm - p1.cm) / (p2.cm - p1.cm);
-            const vol = p1.volume + fraction * (p2.volume - p1.volume);
-            return Math.round(vol * 100) / 100;
-          }
-        }
+        // Tidak ada angka persis di tabel master palka -> 0 Liter (tidak halu / tanpa interpolasi)
+        return 0;
       }
+      return 0;
     }
 
-    // Fallback mode linear (faktor tetap)
+    // Fallback mode linear untuk tangki Jetty darat (faktor tera konstan)
     const factor = parseFloat(tank?.liter_per_cm) || 0;
     return Math.round(cm * factor * 100) / 100;
   },
@@ -137,6 +117,7 @@ export const storageService = {
         volume: 0,
         rate: isTable ? this.getEffectiveLiterPerCm(tank, 0) : factor,
         calibration_type: isTable ? 'TABLE' : 'LINEAR',
+        is_exact: true,
         method_label: isTable ? 'Tabel Tera (Nol)' : 'Faktor Linear Konstan (Nol)',
         formula_name: 'Sounding Nol',
         formula_math: 'Volume = 0 L',
@@ -150,140 +131,61 @@ export const storageService = {
     if (isTable) {
       const table = this.parseSoundingTable(tank.sounding_table);
       if (table.length > 0) {
-        // 1. Ekstrapolasi Bawah (cm < table[0].cm)
-        if (cm < table[0].cm) {
-          const p0 = table[0];
-          const rate = p0.cm > 0 ? p0.volume / p0.cm : 0;
-          const vol = Math.round(cm * rate * 100) / 100;
+        // PENCARIAN TITIK TERA PERSIS (TANPA INTERPOLASI / TIDAK HALU)
+        const exactIndex = table.findIndex((p) => Math.abs(p.cm - cm) < 0.0001);
+        if (exactIndex !== -1) {
+          const p = table[exactIndex];
+          const effectiveRate = this.getEffectiveLiterPerCm(tank, cm);
           return {
             cm,
-            volume: vol,
-            rate: Math.round(rate * 100) / 100,
+            volume: p.volume,
+            rate: effectiveRate,
             calibration_type: 'TABLE',
-            method_label: 'Ekstrapolasi Bawah Tabel Tera',
-            formula_name: 'Ekstrapolasi Proporsional Titik Awal',
-            formula_math: 'V = h × (V0 / h0)',
-            formula_substitution: `${cm} cm × (${p0.volume.toLocaleString('id-ID')} L / ${p0.cm} cm) = ${vol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L`,
-            formula_compact: `${cm} cm × ${rate.toFixed(2)} L/cm = ${vol.toLocaleString('id-ID')} L`,
-            master_reference: `Titik tera awal: P0(${p0.cm} cm = ${p0.volume.toLocaleString('id-ID')} L), laju = ${rate.toFixed(2)} L/cm`,
+            is_exact: true,
+            method_label: 'Titik Tera Master Persis',
+            formula_name: 'Pencocokan Master Sounding Table (Sama Persis)',
+            formula_math: 'Volume = V_master(h)',
+            formula_substitution: `Nilai tera tepat sama persis pada master data: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} Liter`,
+            formula_compact: `Titik tera master persis: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} L`,
+            master_reference: `Titik master: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} L (Laju interval lokal = ${effectiveRate.toFixed(2)} L/cm)`,
             steps: [
-              `Sounding ${cm} cm berada di bawah batas minimum tabel tera (${p0.cm} cm).`,
-              `Titik acuan master awal: P0(${p0.cm} cm = ${p0.volume.toLocaleString('id-ID')} L).`,
-              `Laju proporsional awal: ${p0.volume.toLocaleString('id-ID')} L / ${p0.cm} cm = ${rate.toFixed(2)} L/cm.`,
-              `Volume = ${cm} cm × ${rate.toFixed(2)} L/cm = ${vol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Liter.`,
+              `Tinggi sounding ${cm} cm cocok persis dengan data master storage palka.`,
+              `Volume diambil langsung dari tabel kalibrasi resmi: ${p.volume.toLocaleString('id-ID')} Liter.`,
+              `Laju kenaikan interval terdekat: ${effectiveRate.toFixed(2)} Liter per cm.`,
             ],
           };
         }
 
-        // 2. Ekstrapolasi Atas (cm > table[last].cm)
-        if (cm > table[table.length - 1].cm) {
-          const last = table[table.length - 1];
-          let rate = 0;
-          let prevRef = null;
-          if (table.length >= 2) {
-            const prev = table[table.length - 2];
-            prevRef = prev;
-            rate = (last.volume - prev.volume) / (last.cm - prev.cm);
-          } else {
-            rate = last.cm > 0 ? last.volume / last.cm : factor;
-          }
-          const deltaH = cm - last.cm;
-          const addedVol = deltaH * rate;
-          const vol = Math.round((last.volume + addedVol) * 100) / 100;
-          return {
-            cm,
-            volume: vol,
-            rate: Math.round(rate * 100) / 100,
-            calibration_type: 'TABLE',
-            method_label: 'Ekstrapolasi Atas Tabel Tera',
-            formula_name: 'Ekstrapolasi Laju Interval Akhir',
-            formula_math: 'V = V_maks + (h - h_maks) × Laju_akhir',
-            formula_substitution: `${last.volume.toLocaleString('id-ID')} + (${cm} - ${last.cm}) × ${rate.toFixed(2)} = ${vol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L`,
-            formula_compact: `${last.volume.toLocaleString('id-ID')} + ${deltaH.toFixed(1)} cm × ${rate.toFixed(2)} L/cm = ${vol.toLocaleString('id-ID')} L`,
-            master_reference: prevRef
-              ? `Batas atas master: ${last.cm} cm (${last.volume.toLocaleString('id-ID')} L), interval akhir dari ${prevRef.cm} cm, laju = ${rate.toFixed(2)} L/cm`
-              : `Batas atas master: ${last.cm} cm (${last.volume.toLocaleString('id-ID')} L), laju = ${rate.toFixed(2)} L/cm`,
-            steps: [
-              `Sounding ${cm} cm melampaui kapasitas sounding maksimal tabel (${last.cm} cm).`,
-              `Titik master batas atas: ${last.cm} cm (${last.volume.toLocaleString('id-ID')} L).`,
-              `Laju tera interval terakhir: ${rate.toFixed(2)} L/cm.`,
-              `Kelebihan tinggi: ${cm} - ${last.cm} = ${deltaH.toFixed(2)} cm.`,
-              `Tambahan volume: ${deltaH.toFixed(2)} cm × ${rate.toFixed(2)} L/cm = ${addedVol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L.`,
-              `Volume = ${last.volume.toLocaleString('id-ID')} + ${addedVol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} = ${vol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Liter.`,
-            ],
-          };
-        }
-
-        // 3. Titik Tera Persis
-        for (let i = 0; i < table.length; i++) {
-          const p = table[i];
-          if (Math.abs(cm - p.cm) < 0.0001) {
-            const effectiveRate = this.getEffectiveLiterPerCm(tank, cm);
-            return {
-              cm,
-              volume: p.volume,
-              rate: effectiveRate,
-              calibration_type: 'TABLE',
-              method_label: 'Titik Tera Master Persis',
-              formula_name: 'Pencocokan Master Sounding Table',
-              formula_math: 'V = V_tabel(h)',
-              formula_substitution: `Nilai tera tepat pada master data: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} Liter`,
-              formula_compact: `Titik tera: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} L`,
-              master_reference: `Titik kalibrasi master: ${p.cm} cm = ${p.volume.toLocaleString('id-ID')} L (Laju tera sekitar = ${effectiveRate.toFixed(2)} L/cm)`,
-              steps: [
-                `Tinggi sounding ${cm} cm tepat cocok dengan titik kalibrasi master data.`,
-                `Volume diperoleh langsung dari tabel tera master: ${p.volume.toLocaleString('id-ID')} Liter.`,
-                `Laju kenaikan efektif lokal: ${effectiveRate.toFixed(2)} Liter per cm.`,
-              ],
-            };
-          }
-        }
-
-        // 4. Interpolasi Antara Dua Titik Tera
-        for (let i = 0; i < table.length - 1; i++) {
-          const p1 = table[i];
-          const p2 = table[i + 1];
-          if (cm >= p1.cm && cm <= p2.cm) {
-            const deltaH = p2.cm - p1.cm;
-            const deltaV = p2.volume - p1.volume;
-            const rate = deltaH > 0 ? deltaV / deltaH : 0;
-            const deltaCm = cm - p1.cm;
-            const fraction = deltaH > 0 ? deltaCm / deltaH : 0;
-            const addedVol = fraction * deltaV;
-            const vol = Math.round((p1.volume + addedVol) * 100) / 100;
-
-            return {
-              cm,
-              volume: vol,
-              rate: Math.round(rate * 100) / 100,
-              calibration_type: 'TABLE',
-              method_label: 'Interpolasi Linear Tabel Kalibrasi',
-              formula_name: 'Interpolasi Linear Antara Dua Titik Tera',
-              formula_math: 'V = V1 + [ (h - h1) / (h2 - h1) ] × (V2 - V1)',
-              formula_substitution: `${p1.volume.toLocaleString('id-ID')} + [ (${cm} - ${p1.cm}) / (${p2.cm} - ${p1.cm}) ] × (${p2.volume.toLocaleString('id-ID')} - ${p1.volume.toLocaleString('id-ID')}) = ${vol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L`,
-              formula_compact: `${p1.volume.toLocaleString('id-ID')} + (${deltaCm.toFixed(1)} cm × ${rate.toFixed(2)} L/cm) = ${vol.toLocaleString('id-ID')} L`,
-              master_reference: `P1(${p1.cm} cm = ${p1.volume.toLocaleString('id-ID')} L) & P2(${p2.cm} cm = ${p2.volume.toLocaleString('id-ID')} L) | Δh = ${deltaH} cm, ΔV = ${deltaV.toLocaleString('id-ID')} L, Laju = ${rate.toFixed(2)} L/cm`,
-              steps: [
-                `1. Titik master acuan: P1(${p1.cm} cm = ${p1.volume.toLocaleString('id-ID')} L) dan P2(${p2.cm} cm = ${p2.volume.toLocaleString('id-ID')} L).`,
-                `2. Selisih interval: Δh = ${p2.cm} - ${p1.cm} = ${deltaH.toFixed(2)} cm; ΔV = ${p2.volume.toLocaleString('id-ID')} - ${p1.volume.toLocaleString('id-ID')} = ${deltaV.toLocaleString('id-ID')} Liter.`,
-                `3. Laju tera interval (ΔV / Δh): ${rate.toFixed(2)} Liter per cm.`,
-                `4. Kelebihan tinggi dari P1: ${cm} - ${p1.cm} = ${deltaCm.toFixed(2)} cm.`,
-                `5. Tambahan volume proporsional: ${deltaCm.toFixed(2)} cm × ${rate.toFixed(2)} L/cm = ${addedVol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Liter.`,
-                `6. Total Volume: ${p1.volume.toLocaleString('id-ID')} + ${addedVol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} = ${vol.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Liter.`,
-              ],
-            };
-          }
-        }
+        // JIKA TIDAK ADA ANGKA PERSIS DI MASTER PALKA -> HASIL 0 LITER
+        return {
+          cm,
+          volume: 0,
+          rate: 0,
+          calibration_type: 'TABLE',
+          is_exact: false,
+          method_label: 'Tidak Ditemukan di Master (0 L)',
+          formula_name: 'Angka cm Tidak Persis di Master Palka',
+          formula_math: 'Volume = 0 L (Wajib Sama Persis)',
+          formula_substitution: `Tinggi ${cm} cm tidak ada pada data master palka -> Volume = 0.00 Liter (Tanpa Interpolasi)`,
+          formula_compact: `${cm} cm tidak ada di master palka -> 0 L`,
+          master_reference: `Tidak ada titik master persis untuk ${cm} cm pada tabel kalibrasi palka (${tank.name || tank.code})`,
+          steps: [
+            `Tinggi sounding ${cm} cm tidak ditemukan pada tabel tera master storage palka (${tank.name || tank.code}).`,
+            `Ketentuan: dilarang melakukan perkiraan/interpolasi di luar master data resmi (tidak halu).`,
+            `Hasil kalkulasi volume ditetapkan 0 Liter karena nilai cm harus sama persis dengan master.`,
+          ],
+        };
       }
     }
 
-    // Default Linear Mode
+    // Default Linear Mode untuk tangki darat Jetty
     const vol = Math.round(cm * factor * 100) / 100;
     return {
       cm,
       volume: vol,
       rate: factor,
       calibration_type: 'LINEAR',
+      is_exact: true,
       method_label: 'Faktor Linear Konstan',
       formula_name: 'Perkalian Faktor Tera Konstan',
       formula_math: 'Volume = Tinggi Sounding (cm) × Faktor Tera (L/cm)',
@@ -304,28 +206,24 @@ export const storageService = {
    */
   getEffectiveLiterPerCm(tank, soundingCm) {
     const cm = parseFloat(soundingCm) || 0;
+    if (cm <= 0) return 0;
+
     if (tank?.calibration_type === 'TABLE' && tank?.sounding_table) {
       const table = this.parseSoundingTable(tank.sounding_table);
-      if (table.length > 0) {
-        if (cm <= table[0].cm) {
-          return table[0].cm > 0 ? Math.round((table[0].volume / table[0].cm) * 100) / 100 : 0;
+      const exactIndex = table.findIndex((p) => Math.abs(p.cm - cm) < 0.0001);
+      if (exactIndex !== -1) {
+        if (exactIndex < table.length - 1) {
+          const p1 = table[exactIndex];
+          const p2 = table[exactIndex + 1];
+          return p2.cm > p1.cm ? Math.round(((p2.volume - p1.volume) / (p2.cm - p1.cm)) * 100) / 100 : 0;
+        } else if (exactIndex > 0) {
+          const p0 = table[exactIndex - 1];
+          const p1 = table[exactIndex];
+          return p1.cm > p0.cm ? Math.round(((p1.volume - p0.volume) / (p1.cm - p0.cm)) * 100) / 100 : 0;
         }
-        if (cm >= table[table.length - 1].cm) {
-          if (table.length >= 2) {
-            const last = table[table.length - 1];
-            const prev = table[table.length - 2];
-            return Math.round(((last.volume - prev.volume) / (last.cm - prev.cm)) * 100) / 100;
-          }
-          return Math.round((table[table.length - 1].volume / table[table.length - 1].cm) * 100) / 100;
-        }
-        for (let i = 0; i < table.length - 1; i++) {
-          const p1 = table[i];
-          const p2 = table[i + 1];
-          if (cm >= p1.cm && cm <= p2.cm) {
-            return p2.cm > p1.cm ? Math.round(((p2.volume - p1.volume) / (p2.cm - p1.cm)) * 100) / 100 : 0;
-          }
-        }
+        return table[0].cm > 0 ? Math.round((table[0].volume / table[0].cm) * 100) / 100 : 0;
       }
+      return 0;
     }
 
     return parseFloat(tank?.liter_per_cm) || 0;

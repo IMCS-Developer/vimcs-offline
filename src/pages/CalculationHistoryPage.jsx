@@ -537,10 +537,17 @@ export default function CalculationHistoryPage({
                               {matchedTank?.name || 'Tangki Jetty / Palka'}
                             </span>
                             {isTable ? (
-                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 flex items-center gap-1">
-                                <Table className="w-3 h-3" />
-                                <span>{details.method_label}</span>
-                              </span>
+                              details.is_exact ? (
+                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
+                                  <Table className="w-3 h-3" />
+                                  <span>Cocok Persis Master (Valid)</span>
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200 flex items-center gap-1">
+                                  <AlertCircle className="w-3 h-3" />
+                                  <span>Tidak Ada di Master (Volume 0 L)</span>
+                                </span>
+                              )
                             ) : (
                               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">
                                 {details.method_label}
@@ -550,7 +557,9 @@ export default function CalculationHistoryPage({
 
                           <div className="text-right shrink-0">
                             <div className="text-[10px] text-slate-400 font-medium uppercase">Volume Dihitung</div>
-                            <div className="font-mono font-bold text-emerald-600 text-sm sm:text-base">
+                            <div className={`font-mono font-bold text-sm sm:text-base ${
+                              (item.volume_liters || details.volume) > 0 ? 'text-emerald-600' : 'text-rose-600'
+                            }`}>
                               {(item.volume_liters || details.volume || 0).toLocaleString('id-ID')} Liter
                             </div>
                           </div>
