@@ -49,23 +49,32 @@ export default function Header({
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
               isOnline && isServerReachable
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : !isOnline
+                ? 'bg-rose-50 text-rose-700 border-rose-200'
                 : 'bg-amber-50 text-amber-700 border-amber-200'
             }`}
             title={
               isOnline && isServerReachable
-                ? 'Terhubung ke server Django'
-                : 'Mode Offline (Bekerja secara lokal di browser)'
+                ? 'Terhubung ke server Django (Online)'
+                : !isOnline
+                ? 'Perangkat tidak terhubung ke jaringan/internet'
+                : 'Mode Offline (Server Django belum terjangkau, data tersimpan di HP)'
             }
           >
             {isOnline && isServerReachable ? (
               <>
-                <Wifi className="w-3.5 h-3.5 text-emerald-600 animate-pulse" />
-                <span className="hidden sm:inline">Online</span>
+                <Wifi className="w-3.5 h-3.5 text-emerald-600 animate-pulse shrink-0" />
+                <span className="text-[11px] sm:text-xs">Online</span>
+              </>
+            ) : !isOnline ? (
+              <>
+                <WifiOff className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                <span className="text-[11px] sm:text-xs">No Internet</span>
               </>
             ) : (
               <>
-                <WifiOff className="w-3.5 h-3.5 text-amber-600" />
-                <span className="hidden sm:inline">Offline Mode</span>
+                <WifiOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span className="text-[11px] sm:text-xs">Offline</span>
               </>
             )}
           </div>

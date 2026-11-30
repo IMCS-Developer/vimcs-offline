@@ -4,6 +4,10 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "http://103.15.226.184/api/:path*"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

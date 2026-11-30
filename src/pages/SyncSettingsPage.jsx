@@ -10,7 +10,13 @@ import {
   AlertTriangle,
   RotateCcw,
   Save,
+  Wifi,
+  WifiOff,
+  Activity,
+  Globe,
+  ShieldCheck,
 } from 'lucide-react';
+import { apiService } from '../services/apiService';
 
 export default function SyncSettingsPage({
   settings,
@@ -26,9 +32,36 @@ export default function SyncSettingsPage({
   tanks,
   showToast,
 }) {
-  const [baseUrl, setBaseUrl] = useState(settings.api_base_url || 'http://127.0.0.1:8000');
+  const [baseUrl, setBaseUrl] = useState(settings.api_base_url || 'http://103.15.226.184');
   const [autoSync, setAutoSync] = useState(settings.auto_sync ?? true);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [isTesting, setIsTesting] = useState(false);
+  const [testResult, setTestResult] = useState(null);
+
+  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const currentBaseUrl = apiService.getBaseUrl();
+
+  const handleTestConnection = async () => {
+    setIsTesting(true);
+    setTestResult(null);
+    try {
+      const res = await apiService.testConnection();
+      setTestResult(res);
+      if (res.ok) {
+        showToast('Koneksi ke server backend aktif dan terverifikasi!', 'success');
+      } else {
+        showToast(`Koneksi server gagal: ${res.message}`, 'error');
+      }
+    } catch (e) {
+      setTestResult({
+        ok: false,
+        message: e.message || 'Gagal menghubungi server',
+      });
+      showToast('Koneksi gagal', 'error');
+    } finally {
+      setIsTesting(false);
+    }
+  };
 
   const handleSave = (e) => {
     e.preventDefault();
@@ -79,10 +112,45 @@ export default function SyncSettingsPage({
 
       {/* STATUS KONEKSI CARD */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
-        <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-          <Server className="w-3.5 h-3.5 text-sky-600" />
-          <span>Status Koneksi Server</span>
-        </h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+            <Server className="w-3.5 h-3.5 text-sky-600" />
+            <span>Status Koneksi Jaringan & Server</span>
+          </h2>
+          <button
+            onClick={handleTestConnection}
+            disabled={isTesting}
+            className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 border border-sky-200 transition-colors flex items-center gap-1.5 disabled:opacity-50"
+            title="Uji koneksi ke endpoint server sekarang"
+          >
+            <Activity className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
+            <span>{isTesting ? 'Menguji...' : 'Uji Koneksi Server'}</span>
+          </button>
+        </div>
+
+        {/* Diagnostic Banner if tested */}
+        {testResult && (
+          <div
+            className={`p-3 rounded-lg border text-xs flex items-start gap-2.5 ${
+              testResult.ok
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
+          >
+            {testResult.ok ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            )}
+            <div className="space-y-1">
+              <div className="font-semibold">{testResult.message}</div>
+              <div className="text-[11px] opacity-80 font-mono">
+                Target Endpoint: {testResult.endpoint || '(relative proxy)'}
+                {testResult.isProxy ? ' [via Vercel HTTPS Proxy]' : ''}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="p-4 rounded-xl border border-slate-100 bg-slate-50 flex items-center gap-3">
@@ -90,11 +158,15 @@ export default function SyncSettingsPage({
               className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
                 isOnline && isServerReachable
                   ? 'bg-emerald-100 text-emerald-600'
+                  : !isOnline
+                  ? 'bg-rose-100 text-rose-600'
                   : 'bg-amber-100 text-amber-600'
               }`}
             >
               {isOnline && isServerReachable ? (
                 <CheckCircle2 className="w-5 h-5" />
+              ) : !isOnline ? (
+                <WifiOff className="w-5 h-5" />
               ) : (
                 <AlertTriangle className="w-5 h-5" />
               )}
@@ -103,12 +175,16 @@ export default function SyncSettingsPage({
               <div className="text-xs font-semibold text-slate-800">
                 {isOnline && isServerReachable
                   ? 'Terhubung ke Backend Django'
-                  : 'Mode Offline (Lokal)'}
+                  : !isOnline
+                  ? 'HP Tidak Ada Internet'
+                  : 'Server Belum Terjangkau (Lokal)'}
               </div>
               <div className="text-xs text-slate-500 mt-0.5">
                 {isOnline && isServerReachable
-                  ? 'Siap melakukan sinkronisasi otomatis'
-                  : 'Data akan disimpan aman di browser'}
+                  ? 'Koneksi aktif & sinkronisasi siap'
+                  : !isOnline
+                  ? 'Periksa Wi-Fi atau data seluler HP'
+                  : 'Data tersimpan lokal di browser HP'}
               </div>
             </div>
           </div>
@@ -127,6 +203,16 @@ export default function SyncSettingsPage({
             </div>
           </div>
         </div>
+
+        {/* HTTPS Mixed Content Security Notice */}
+        {isHttps && (
+          <div className="p-3 bg-sky-50 border border-sky-100 rounded-lg text-xs text-sky-800 flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold">Koneksi Aman (HTTPS):</span> Permintaan API diarahkan secara otomatis melalui Reverse Proxy agar browser ponsel (Chrome/Safari) tidak memblokir koneksi HTTP ke server backend (Mixed Content Policy).
+            </div>
+          </div>
+        )}
 
         {/* Action Sync Buttons */}
         <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
@@ -163,15 +249,15 @@ export default function SyncSettingsPage({
               Base URL Django Backend
             </label>
             <input
-              type="url"
+              type="text"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8000"
+              placeholder="http://103.15.226.184"
               className="w-full text-sm font-mono px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20 bg-slate-50/50"
               required
             />
             <span className="text-xs text-slate-400 mt-1 block">
-              Contoh: http://127.0.0.1:8000 atau https://fms-api.example.com
+              Default: http://103.15.226.184 (atau URL server produksi Anda)
             </span>
           </div>
 

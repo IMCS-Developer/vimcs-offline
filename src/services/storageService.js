@@ -46,7 +46,7 @@ const JETTY_DEFAULT_TANKS = [
 const DEFAULT_TANKS = [...JETTY_DEFAULT_TANKS, ...PALKA_DEFAULT_TANKS];
 
 const DEFAULT_SETTINGS = {
-  api_base_url: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || 'http://127.0.0.1:8000',
+  api_base_url: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || 'http://103.15.226.184',
   auto_sync: true,
   inspector_name: '',
 };
@@ -531,7 +531,20 @@ export const storageService = {
   getSettings() {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-      return data ? { ...DEFAULT_SETTINGS, ...JSON.parse(data) } : DEFAULT_SETTINGS;
+      if (data) {
+        const parsed = JSON.parse(data);
+        // Otomatis migrasi jika masih tersimpan localhost/127.0.0.1 dari versi sebelumnya
+        if (
+          parsed.api_base_url === 'http://127.0.0.1:8000' ||
+          parsed.api_base_url === 'http://localhost:8000' ||
+          !parsed.api_base_url
+        ) {
+          parsed.api_base_url = DEFAULT_SETTINGS.api_base_url;
+          localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(parsed));
+        }
+        return { ...DEFAULT_SETTINGS, ...parsed };
+      }
+      return DEFAULT_SETTINGS;
     } catch (e) {
       return DEFAULT_SETTINGS;
     }

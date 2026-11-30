@@ -3,11 +3,33 @@
  * Menangani komunikasi dan sinkronisasi data dengan backend Django API.
  */
 
-import { storageService } from './storageService';
+import { storageService } from './storageService.js';
 
 export const apiService = {
   getBaseUrl() {
-    return storageService.getSettings().api_base_url || import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+    const settings = storageService.getSettings();
+    let url = (settings.api_base_url || import.meta.env.VITE_API_BASE_URL || 'http://103.15.226.184').trim();
+
+    // Jika berjalan di lingkungan browser
+    if (typeof window !== 'undefined') {
+      const isHttps = window.location.protocol === 'https:';
+      const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
+      // 1. Jika diakses dari HP / non-localhost tetapi URL masih menunjuk ke 127.0.0.1
+      if (!isLocalHost && (url.includes('127.0.0.1') || url.includes('localhost'))) {
+        url = 'http://103.15.226.184';
+      }
+
+      // 2. Deteksi Mixed Content: Jika aplikasi dibuka via HTTPS (misal Vercel https://...vercel.app),
+      // browser HP/desktop akan memblokir request ke target http://.
+      // Dengan proxy rewrite di vercel.json (/api/:path* -> http://103.15.226.184/api/:path*),
+      // kita gunakan relative path '' (same-origin HTTPS) agar tidak terkena blokir Mixed Content.
+      if (isHttps && url.startsWith('http://')) {
+        return '';
+      }
+    }
+
+    return url.replace(/\/+$/, '');
   },
 
   /**
@@ -17,17 +39,70 @@ export const apiService = {
     const baseUrl = this.getBaseUrl();
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3000);
+      const timeoutId = setTimeout(() => controller.abort(), 4000);
 
-      const response = await fetch(`${baseUrl}/api/jetty-tanks/`, {
+      const targetUrl = baseUrl ? `${baseUrl}/api/jetty-tanks/` : '/api/jetty-tanks/';
+      const response = await fetch(targetUrl, {
         method: 'GET',
-        headers: { 'Accept': 'application/json' },
+        headers: { Accept: 'application/json' },
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
       return response.ok;
     } catch (e) {
       return false;
+    }
+  },
+
+  /**
+   * Pengujian diagnostik koneksi mendalam untuk halaman Settings
+   */
+  async testConnection() {
+    const baseUrl = this.getBaseUrl();
+    const effectiveTarget = baseUrl ? `${baseUrl}/api/jetty-tanks/` : '/api/jetty-tanks/';
+    const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+      const response = await fetch(effectiveTarget, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        return {
+          ok: true,
+          status: response.status,
+          message: `Berhasil terhubung ke server Django (HTTP ${response.status})`,
+          endpoint: effectiveTarget,
+          isProxy: baseUrl === '' && isHttps,
+        };
+      }
+      return {
+        ok: false,
+        status: response.status,
+        message: `Server merespon dengan status error HTTP ${response.status}`,
+        endpoint: effectiveTarget,
+        isProxy: baseUrl === '' && isHttps,
+      };
+    } catch (err) {
+      let reason = err.message || 'Koneksi gagal';
+      if (err.name === 'AbortError') {
+        reason = 'Timeout: Server tidak merespon dalam 6 detik';
+      } else if (isHttps && effectiveTarget.startsWith('http://')) {
+        reason = 'Mixed Content: Browser HP memblokir akses HTTP dari halaman HTTPS';
+      }
+      return {
+        ok: false,
+        status: null,
+        message: reason,
+        endpoint: effectiveTarget,
+        isProxy: baseUrl === '' && isHttps,
+      };
     }
   },
 
