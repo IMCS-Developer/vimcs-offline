@@ -17,6 +17,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { apiService } from '../services/apiService';
+import { PRODUCTION_API_URL } from '../services/storageService';
 
 export default function SyncSettingsPage({
   settings,
@@ -32,7 +33,15 @@ export default function SyncSettingsPage({
   tanks,
   showToast,
 }) {
-  const [baseUrl, setBaseUrl] = useState(settings.api_base_url || 'http://103.15.226.184');
+  const getCleanInitialUrl = () => {
+    const raw = settings?.api_base_url;
+    if (!raw || raw.includes('127.0.0') || raw.includes('localhost') || raw.includes('0.0.0.0')) {
+      return PRODUCTION_API_URL;
+    }
+    return raw;
+  };
+
+  const [baseUrl, setBaseUrl] = useState(getCleanInitialUrl);
   const [autoSync, setAutoSync] = useState(settings.auto_sync ?? true);
   const [confirmReset, setConfirmReset] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
@@ -65,8 +74,13 @@ export default function SyncSettingsPage({
 
   const handleSave = (e) => {
     e.preventDefault();
+    let cleaned = baseUrl.trim().replace(/\/+$/, '');
+    if (!cleaned || cleaned.includes('127.0.0') || cleaned.includes('localhost') || cleaned.includes('0.0.0.0')) {
+      cleaned = PRODUCTION_API_URL;
+      setBaseUrl(cleaned);
+    }
     onSaveSettings({
-      api_base_url: baseUrl.trim().replace(/\/+$/, ''),
+      api_base_url: cleaned,
       auto_sync: autoSync,
     });
     showToast('Pengaturan sinkronisasi berhasil disimpan', 'success');

@@ -45,8 +45,23 @@ const JETTY_DEFAULT_TANKS = [
 
 const DEFAULT_TANKS = [...JETTY_DEFAULT_TANKS, ...PALKA_DEFAULT_TANKS];
 
+export const PRODUCTION_API_URL = 'http://103.15.226.184';
+
+const isLocalOrInvalidEndpoint = (url) => {
+  if (!url || typeof url !== 'string') return true;
+  const s = url.toLowerCase().trim();
+  return (
+    s.includes('127.0.0') ||
+    s.includes('127.0.1') ||
+    s.includes('localhost') ||
+    s.includes('0.0.0.0') ||
+    s === 'http://' ||
+    s === 'https://'
+  );
+};
+
 const DEFAULT_SETTINGS = {
-  api_base_url: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || 'http://103.15.226.184',
+  api_base_url: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || PRODUCTION_API_URL,
   auto_sync: true,
   inspector_name: '',
 };
@@ -533,13 +548,9 @@ export const storageService = {
       const data = localStorage.getItem(STORAGE_KEYS.SETTINGS);
       if (data) {
         const parsed = JSON.parse(data);
-        // Otomatis migrasi jika masih tersimpan localhost/127.0.0.1 dari versi sebelumnya
-        if (
-          parsed.api_base_url === 'http://127.0.0.1:8000' ||
-          parsed.api_base_url === 'http://localhost:8000' ||
-          !parsed.api_base_url
-        ) {
-          parsed.api_base_url = DEFAULT_SETTINGS.api_base_url;
+        // Otomatis migrasi jika tersimpan localhost, 127.0.0.X, atau kosong
+        if (isLocalOrInvalidEndpoint(parsed.api_base_url)) {
+          parsed.api_base_url = PRODUCTION_API_URL;
           localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(parsed));
         }
         return { ...DEFAULT_SETTINGS, ...parsed };
@@ -553,7 +564,11 @@ export const storageService = {
   saveSettings(settings) {
     try {
       const current = this.getSettings();
-      const updated = { ...current, ...settings };
+      const sanitized = { ...settings };
+      if (sanitized.api_base_url && isLocalOrInvalidEndpoint(sanitized.api_base_url)) {
+        sanitized.api_base_url = PRODUCTION_API_URL;
+      }
+      const updated = { ...current, ...sanitized };
       localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(updated));
       window.dispatchEvent(new Event('vimcs:settings-changed'));
       return updated;

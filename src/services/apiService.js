@@ -3,27 +3,31 @@
  * Menangani komunikasi dan sinkronisasi data dengan backend Django API.
  */
 
-import { storageService } from './storageService.js';
+import { storageService, PRODUCTION_API_URL } from './storageService.js';
 
 export const apiService = {
   getBaseUrl() {
     const settings = storageService.getSettings();
-    let url = (settings.api_base_url || import.meta.env.VITE_API_BASE_URL || 'http://103.15.226.184').trim();
+    let url = (settings.api_base_url || import.meta.env.VITE_API_BASE_URL || PRODUCTION_API_URL).trim();
 
-    // Jika berjalan di lingkungan browser
+    // Pastikan default selalu menuju IP server 103.15.226.184, TIDAK localhost, 127.0.0.X, atau 0.0.0.0
+    if (
+      !url ||
+      url.includes('127.0.0') ||
+      url.includes('127.0.1') ||
+      url.includes('localhost') ||
+      url.includes('0.0.0.0')
+    ) {
+      url = PRODUCTION_API_URL;
+    }
+
+    // Jika berjalan di browser via HTTPS (misal Vercel https://...vercel.app)
     if (typeof window !== 'undefined') {
       const isHttps = window.location.protocol === 'https:';
-      const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 
-      // 1. Jika diakses dari HP / non-localhost tetapi URL masih menunjuk ke 127.0.0.1
-      if (!isLocalHost && (url.includes('127.0.0.1') || url.includes('localhost'))) {
-        url = 'http://103.15.226.184';
-      }
-
-      // 2. Deteksi Mixed Content: Jika aplikasi dibuka via HTTPS (misal Vercel https://...vercel.app),
-      // browser HP/desktop akan memblokir request ke target http://.
-      // Dengan proxy rewrite di vercel.json (/api/:path* -> http://103.15.226.184/api/:path*),
-      // kita gunakan relative path '' (same-origin HTTPS) agar tidak terkena blokir Mixed Content.
+      // Jika aplikasi dibuka via HTTPS dan target backend masih http://,
+      // gunakan relative path '' agar request diarahkan via Vercel Serverless Proxy (/api/proxy.js)
+      // sehingga bebas dari pemblokiran Mixed Content & 405 Method Not Allowed pada POST
       if (isHttps && url.startsWith('http://')) {
         return '';
       }
