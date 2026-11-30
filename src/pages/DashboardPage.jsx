@@ -8,7 +8,9 @@ import {
   Database,
   CheckCircle2,
   AlertCircle,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { excelExportService } from '../services/excelExportService';
 
 export default function DashboardPage({
   tanks,
@@ -262,7 +264,14 @@ export default function DashboardPage({
                         Total {calc.total_sounding_cm} cm
                       </div>
 
-                      <div className="mt-1">
+                      <div className="mt-1 flex items-center justify-end gap-1.5">
+                        <button
+                          onClick={() => excelExportService.exportSingleCalculation(calc, tanks)}
+                          className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded transition-colors"
+                          title="Export Excel (.xlsx)"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                        </button>
                         {calc.sync_status === 'synced' ? (
                           <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                             <CheckCircle2 className="w-3 h-3" />

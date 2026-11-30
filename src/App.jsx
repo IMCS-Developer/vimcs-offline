@@ -183,10 +183,19 @@ export default function App() {
     }
   };
 
-  const handleDeleteTank = (id) => {
+  const handleDeleteTank = async (id) => {
     storageService.deleteTank(id);
     showToast('Master tangki berhasil dihapus', 'info');
     reloadData();
+
+    // Hapus di server jika online
+    if (isOnline && isServerReachable) {
+      try {
+        await apiService.deleteTankFromServer(id);
+      } catch (err) {
+        console.warn('Gagal menghapus tangki di server:', err);
+      }
+    }
   };
 
   const handleResetAll = () => {
@@ -262,6 +271,7 @@ export default function App() {
           {activeTab === 'history' && (
             <CalculationHistoryPage
               calculations={calculations}
+              tanks={tanks}
               onEdit={handleEditCalculation}
               onDelete={handleDeleteCalculation}
               onSyncAll={handleSyncAll}

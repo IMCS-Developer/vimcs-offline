@@ -213,4 +213,26 @@ export const apiService = {
       return null;
     }
   },
+
+  /**
+   * Hapus master tangki di server jika terkoneksi
+   */
+  async deleteTankFromServer(id) {
+    const baseUrl = this.getBaseUrl();
+    try {
+      const serverId = typeof id === 'number' ? id : parseInt(id, 10);
+      if (isNaN(serverId)) return false;
+
+      const response = await fetch(`${baseUrl}/api/jetty-tanks/${serverId}/`, {
+        method: 'DELETE',
+        headers: {
+          'Accept': 'application/json',
+        },
+      });
+      return response.ok;
+    } catch (e) {
+      console.warn('Gagal hapus tank di server:', e);
+      return false;
+    }
+  },
 };

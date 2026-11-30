@@ -13,6 +13,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
+import { excelExportService } from '../services/excelExportService';
 
 export default function MasterTankPage({
   tanks,
@@ -161,7 +162,7 @@ export default function MasterTankPage({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={onPullMaster}
             disabled={isPulling}
@@ -170,6 +171,16 @@ export default function MasterTankPage({
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isPulling ? 'animate-spin' : ''}`} />
             <span>{isPulling ? 'Menarik...' : 'Tarik dari Server'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => excelExportService.exportMasterTanksToExcel(tanks)}
+            className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5"
+            title="Export master data tangki dan tabel kalibrasi ke Excel (.xlsx)"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Export Excel</span>
           </button>
 
           <button

@@ -10,10 +10,18 @@ import {
   RefreshCw,
   X,
   Layers,
+  FileSpreadsheet,
+  Table,
+  Calculator,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
+import { storageService } from '../services/storageService';
+import { excelExportService } from '../services/excelExportService';
 
 export default function CalculationHistoryPage({
-  calculations,
+  calculations = [],
+  tanks = [],
   onEdit,
   onDelete,
   onSyncAll,
@@ -24,6 +32,15 @@ export default function CalculationHistoryPage({
   const [syncFilter, setSyncFilter] = useState('ALL');
   const [selectedCalc, setSelectedCalc] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  const [expandedItems, setExpandedItems] = useState({});
+
+  // Toggle detail langkah rumus per item tangki
+  const toggleItemSteps = (itemIdx) => {
+    setExpandedItems((prev) => ({
+      ...prev,
+      [itemIdx]: !prev[itemIdx],
+    }));
+  };
 
   // Filter logika
   const filtered = calculations.filter((calc) => {
@@ -62,20 +79,34 @@ export default function CalculationHistoryPage({
             </h1>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Daftar sesi sounding yang tersimpan di browser ({calculations.length} rekaman).
+            Daftar sesi sounding yang tersimpan di browser ({calculations.length} rekaman) lengkap dengan audit rumus per cm.
           </p>
         </div>
 
-        {pendingList.length > 0 && (
-          <button
-            onClick={onSyncAll}
-            disabled={isSyncing}
-            className="self-start sm:self-auto px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-2 disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>Sync {pendingList.length} Rekaman Offline ke Server</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Tombol Export Semua ke Excel */}
+          {filtered.length > 0 && (
+            <button
+              onClick={() => excelExportService.exportMultipleCalculations(filtered, tanks)}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5"
+              title="Download rekapitulasi data dan rumus lengkap ke file Excel (.xlsx)"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Export Excel ({filtered.length})</span>
+            </button>
+          )}
+
+          {pendingList.length > 0 && (
+            <button
+              onClick={onSyncAll}
+              disabled={isSyncing}
+              className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>Sync {pendingList.length} Offline</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* FILTER & SEARCH CONTROLS */}
@@ -129,7 +160,7 @@ export default function CalculationHistoryPage({
                 <th className="py-3 px-3 text-right">Total (cm)</th>
                 <th className="py-3 px-3 text-right">Akumulasi Liter</th>
                 <th className="py-3 px-3 text-center">Status Sync</th>
-                <th className="py-3 px-4 text-center">Aksi</th>
+                <th className="py-3 px-4 text-center">Aksi & Export</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -197,14 +228,29 @@ export default function CalculationHistoryPage({
                     </td>
 
                     <td className="py-3 px-4 text-center">
-                      <div className="flex items-center justify-center gap-1.5">
+                      <div className="flex items-center justify-center gap-1">
+                        {/* Tombol Lihat Rincian & Rumus */}
                         <button
-                          onClick={() => setSelectedCalc(calc)}
+                          onClick={() => {
+                            setSelectedCalc(calc);
+                            setExpandedItems({});
+                          }}
                           className="p-1.5 text-slate-500 hover:text-sky-600 hover:bg-sky-50 rounded"
-                          title="Lihat Rincian"
+                          title="Lihat Rincian & Rumus Perhitungan"
                         >
                           <Eye className="w-4 h-4" />
                         </button>
+
+                        {/* Tombol Export Excel */}
+                        <button
+                          onClick={() => excelExportService.exportSingleCalculation(calc, tanks)}
+                          className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded"
+                          title="Export Sesi Ini ke Excel (.xlsx)"
+                        >
+                          <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                        </button>
+
+                        {/* Tombol Edit */}
                         <button
                           onClick={() => onEdit(calc)}
                           className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded"
@@ -212,6 +258,8 @@ export default function CalculationHistoryPage({
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
+
+                        {/* Tombol Hapus */}
                         <button
                           onClick={() => setDeleteConfirmId(calc.id)}
                           className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded"
@@ -303,15 +351,28 @@ export default function CalculationHistoryPage({
                 </div>
               </div>
 
-              {/* Action Buttons */}
-              <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-2">
+              {/* Action Buttons Mobile */}
+              <div className="flex items-center justify-end gap-1.5 border-t border-slate-100 pt-2 flex-wrap">
                 <button
-                  onClick={() => setSelectedCalc(calc)}
+                  onClick={() => {
+                    setSelectedCalc(calc);
+                    setExpandedItems({});
+                  }}
                   className="px-2.5 py-1 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded flex items-center gap-1"
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  <span>Detail</span>
+                  <span>Detail & Rumus</span>
                 </button>
+
+                <button
+                  onClick={() => excelExportService.exportSingleCalculation(calc, tanks)}
+                  className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded flex items-center gap-1"
+                  title="Export Excel"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Excel</span>
+                </button>
+
                 <button
                   onClick={() => onEdit(calc)}
                   className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded flex items-center gap-1"
@@ -319,6 +380,7 @@ export default function CalculationHistoryPage({
                   <Edit2 className="w-3.5 h-3.5" />
                   <span>Edit</span>
                 </button>
+
                 <button
                   onClick={() => setDeleteConfirmId(calc.id)}
                   className="px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded flex items-center gap-1"
@@ -332,116 +394,287 @@ export default function CalculationHistoryPage({
         )}
       </div>
 
-      {/* DETAIL MODAL */}
+      {/* DETAIL MODAL DENGAN RINCIAN RUMUS MATEMATIS & EXCEL EXPORT */}
       {selectedCalc && (
-        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-xl max-w-lg w-full max-h-[85vh] overflow-y-auto shadow-xl p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="p-2 bg-sky-100 text-sky-700 rounded-lg">
-                  <Layers className="w-4 h-4" />
+        <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+            {/* Modal Header */}
+            <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <div className="flex items-center gap-3">
+                <span className="p-2.5 bg-emerald-100 text-emerald-700 rounded-xl">
+                  <Calculator className="w-5 h-5" />
                 </span>
                 <div>
-                  <h3 className="font-bold text-sm text-slate-800">
-                    Rincian Sounding Tera Jetty
+                  <h3 className="font-bold text-base text-slate-800">
+                    Rincian & Audit Rumus Sounding Tera
                   </h3>
-                  <p className="text-xs text-slate-400">
-                    ID: {selectedCalc.id} {selectedCalc.server_id && `(Server: #${selectedCalc.server_id})`}
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    ID Rekaman: <span className="font-mono font-semibold">{selectedCalc.id}</span>
+                    {selectedCalc.server_id && ` • Server ID: #${selectedCalc.server_id}`}
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setSelectedCalc(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            {/* Sesi info */}
-            <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-lg border border-slate-100">
-              <div>
-                <span className="text-slate-400">Tanggal:</span>{' '}
-                <strong className="text-slate-800">{selectedCalc.calculation_date}</strong>
-              </div>
-              <div>
-                <span className="text-slate-400">Waktu:</span>{' '}
-                <strong className="text-slate-800">{selectedCalc.calculation_time || '-'}</strong>
-              </div>
-              <div>
-                <span className="text-slate-400">Shift:</span>{' '}
-                <strong className="text-slate-800">Shift {selectedCalc.shift}</strong>
-              </div>
-              <div>
-                <span className="text-slate-400">Checker:</span>{' '}
-                <strong className="text-slate-800">{selectedCalc.recorded_by || '-'}</strong>
+              <div className="flex items-center gap-2">
+                {/* Tombol Export Excel di Header Modal */}
+                <button
+                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks)}
+                  className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-all"
+                  title="Unduh laporan ini dalam format Excel (.xlsx)"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Export Excel</span>
+                </button>
+
+                <button
+                  onClick={() => setSelectedCalc(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200/60"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
             </div>
 
-            {/* Items Tangki */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                Pengukuran Tangki
-              </h4>
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-                {(selectedCalc.items || []).map((item, idx) => (
-                  <div key={idx} className="p-3 flex items-center justify-between text-xs bg-white gap-2">
-                    <div>
-                      <span className="font-mono font-semibold text-sky-800 bg-sky-50 px-1.5 py-0.5 rounded text-xs">
-                        {item.tank_code || `Tank #${item.tank_id || item.tank}`}
-                      </span>
-                      <div className="text-xs text-slate-500 mt-1">
-                        Sounding: <strong className="font-mono text-slate-800">{item.sounding_cm} cm</strong>{' '}
-                        (1 cm = {item.liter_per_cm} L)
-                      </div>
-                    </div>
+            {/* Modal Body (Scrollable) */}
+            <div className="overflow-y-auto flex-1 p-4 sm:p-6 space-y-4">
+              {/* Sesi info */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 p-3 sm:p-3.5 rounded-xl border border-slate-200/70">
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Tanggal Sounding:</span>
+                  <strong className="text-slate-800 font-medium">{selectedCalc.calculation_date}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Waktu:</span>
+                  <strong className="text-slate-800 font-medium">{selectedCalc.calculation_time || '-'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Shift Kerja:</span>
+                  <strong className="text-slate-800 font-medium">Shift {selectedCalc.shift}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Checker / Petugas:</span>
+                  <strong className="text-slate-800 font-medium">{selectedCalc.recorded_by || '-'}</strong>
+                </div>
+              </div>
 
-                    <div className="text-right shrink-0">
-                      <div className="font-mono font-bold text-emerald-600 text-sm">
-                        {(item.volume_liters || 0).toLocaleString('id-ID')} L
-                      </div>
-                      {item.notes && (
-                        <div className="text-xs text-slate-400">{item.notes}</div>
-                      )}
+              {/* Total Highlight Bar */}
+              <div className="p-4 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-xl shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-xs uppercase tracking-wider text-emerald-100 font-semibold">
+                    Akumulasi Hasil Sounding
+                  </span>
+                  <div className="text-xs text-white/90 mt-0.5">
+                    Hasil kalkulasi akumulasi seluruh tangki aktif
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-4 w-full sm:w-auto justify-between sm:justify-end">
+                  <div className="bg-white/15 px-3 py-1.5 rounded-lg border border-white/20 text-right">
+                    <div className="text-[10px] text-white/80 uppercase">Total Tinggi</div>
+                    <div className="font-mono font-bold text-sm sm:text-base">
+                      {selectedCalc.total_sounding_cm} cm
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Total Highlight */}
-            <div className="p-3.5 bg-emerald-50 rounded-xl border border-emerald-200 flex items-center justify-between">
-              <div>
-                <span className="text-xs text-emerald-800 font-medium uppercase">
-                  Total Sounding
-                </span>
-                <div className="font-mono font-semibold text-slate-800 text-sm">
-                  {selectedCalc.total_sounding_cm} cm
+                  <div className="bg-white px-3.5 py-1.5 rounded-lg text-right shadow-xs">
+                    <div className="text-[10px] text-emerald-800 font-semibold uppercase">Total Volume</div>
+                    <div className="font-mono font-extrabold text-base sm:text-lg text-emerald-700">
+                      {selectedCalc.total_liters.toLocaleString('id-ID')} L
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              <div className="text-right">
-                <span className="text-xs text-emerald-800 font-semibold uppercase">
-                  Total Akumulasi Volume
-                </span>
-                <div className="font-mono font-bold text-emerald-700 text-lg">
-                  {selectedCalc.total_liters.toLocaleString('id-ID')} Liter
+              {/* Section: Rincian Tiap Tangki dan Rumus Perhitungannya */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Rincian & Rumus Perhitungan Berdasarkan Master Storage</span>
+                  </h4>
+                  <span className="text-[11px] text-slate-500">
+                    {(selectedCalc.items || []).length} tangki diukur
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {(selectedCalc.items || []).map((item, idx) => {
+                    const matchedTank = tanks.find(
+                      (t) =>
+                        String(t.id) === String(item.tank_id || item.tank) ||
+                        (item.tank_code && t.code && t.code.toUpperCase() === item.tank_code.toUpperCase())
+                    );
+
+                    const details = matchedTank
+                      ? storageService.getCalculationDetails(matchedTank, item.sounding_cm)
+                      : {
+                          cm: parseFloat(item.sounding_cm) || 0,
+                          volume: item.volume_liters || 0,
+                          rate: parseFloat(item.liter_per_cm) || 0,
+                          calibration_type: 'LINEAR',
+                          method_label: 'Faktor Linear Konstan',
+                          formula_name: 'Faktor Konstan',
+                          formula_math: 'Volume = Sounding (cm) × Faktor Tera (L/cm)',
+                          formula_substitution: `${item.sounding_cm} cm × ${item.liter_per_cm || 0} L/cm = ${(item.volume_liters || 0).toLocaleString('id-ID')} Liter`,
+                          master_reference: `1 cm = ${item.liter_per_cm || 0} Liter`,
+                          steps: [`Substitusi: ${item.sounding_cm} cm × ${item.liter_per_cm || 0} L/cm`],
+                        };
+
+                    const isExpanded = expandedItems[idx];
+                    const isTable = details.calibration_type === 'TABLE';
+
+                    return (
+                      <div
+                        key={idx}
+                        className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3 hover:border-slate-300 transition-colors"
+                      >
+                        {/* Tank Title & Badges */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-bold text-xs text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
+                              {item.tank_code || matchedTank?.code || `TK-${item.tank_id || 'X'}`}
+                            </span>
+                            <span className="font-semibold text-xs text-slate-800">
+                              {matchedTank?.name || 'Tangki Jetty / Palka'}
+                            </span>
+                            {isTable ? (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 flex items-center gap-1">
+                                <Table className="w-3 h-3" />
+                                <span>{details.method_label}</span>
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">
+                                {details.method_label}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <div className="text-[10px] text-slate-400 font-medium uppercase">Volume Dihitung</div>
+                            <div className="font-mono font-bold text-emerald-600 text-sm sm:text-base">
+                              {(item.volume_liters || details.volume || 0).toLocaleString('id-ID')} Liter
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Parameter Grid */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                          {/* Tinggi Sounding */}
+                          <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-100">
+                            <span className="text-[10px] text-slate-400 block font-medium uppercase">
+                              Tinggi Sounding
+                            </span>
+                            <span className="font-mono font-bold text-slate-800 text-sm">
+                              {item.sounding_cm} cm
+                            </span>
+                          </div>
+
+                          {/* Acuan Master Data Storage */}
+                          <div className={`p-2.5 rounded-lg border sm:col-span-2 ${
+                            isTable ? 'bg-purple-50/60 border-purple-100' : 'bg-sky-50/60 border-sky-100'
+                          }`}>
+                            <span className="text-[10px] text-slate-500 block font-medium uppercase">
+                              Data Acuan Master Storage
+                            </span>
+                            <span className={`font-mono text-xs font-semibold ${
+                              isTable ? 'text-purple-900' : 'text-sky-900'
+                            }`}>
+                              {details.master_reference}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Rumus Matematis Box */}
+                        <div className="p-3 bg-slate-900 text-slate-100 rounded-lg space-y-1 font-mono text-xs">
+                          <div className="flex items-center justify-between text-[11px] text-slate-400 border-b border-slate-800 pb-1">
+                            <span className="font-sans font-semibold text-sky-300">Rumus: {details.formula_name}</span>
+                            <span className="text-emerald-400 font-mono">1 cm ≈ {Number(details.rate || 0).toFixed(2)} L</span>
+                          </div>
+                          <div className="text-sky-200 text-xs sm:text-sm pt-0.5">
+                            {details.formula_math}
+                          </div>
+                          <div className="text-emerald-300 text-xs">
+                            ↳ Substitusi: {details.formula_substitution}
+                          </div>
+                        </div>
+
+                        {/* Tombol Toggle Langkah Rinci */}
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => toggleItemSteps(idx)}
+                            className="text-[11px] font-semibold text-slate-600 hover:text-sky-600 flex items-center gap-1 transition-colors"
+                          >
+                            {isExpanded ? (
+                              <>
+                                <ChevronUp className="w-3.5 h-3.5" />
+                                <span>Sembunyikan Tahapan Perhitungan</span>
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="w-3.5 h-3.5" />
+                                <span>Tampilkan Tahapan Perhitungan Rinci ({details.steps?.length || 0} Langkah)</span>
+                              </>
+                            )}
+                          </button>
+
+                          {isExpanded && (
+                            <div className="mt-2 p-3 bg-slate-50 rounded-lg border border-slate-200/80 text-xs space-y-1.5 animate-fadeIn">
+                              <div className="text-[11px] font-bold text-slate-700 uppercase">
+                                Langkah Perhitungan Matematis Terinci:
+                              </div>
+                              {(details.steps || []).map((step, sIdx) => (
+                                <div key={sIdx} className="text-slate-600 text-xs flex items-start gap-2">
+                                  <span className="font-bold text-sky-600 shrink-0">•</span>
+                                  <span>{step}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {item.notes && (
+                          <div className="text-xs text-slate-500 italic bg-slate-50/50 p-2 rounded">
+                            Catatan tangki: {item.notes}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
+
+              {selectedCalc.notes && (
+                <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200/70 break-words">
+                  <span className="font-semibold text-slate-700">Catatan Operasional:</span> {selectedCalc.notes}
+                </div>
+              )}
             </div>
 
-            {selectedCalc.notes && (
-              <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-100 break-words">
-                <span className="font-semibold">Catatan:</span> {selectedCalc.notes}
-              </div>
-            )}
+            {/* Modal Footer */}
+            <div className="p-3.5 sm:p-4 border-t border-slate-100 bg-slate-50/80 rounded-b-2xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+              <span className="text-[11px] text-slate-500">
+                Nilai dan rumus diverifikasi terhadap master data storage lokal.
+              </span>
 
-            <button
-              onClick={() => setSelectedCalc(null)}
-              className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition-colors"
-            >
-              Tutup Rincian
-            </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks)}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Download Excel (.xlsx)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedCalc(null)}
+                  className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-lg transition-colors"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -7,8 +7,13 @@ import {
   User,
   Layers,
   RotateCcw,
+  FileSpreadsheet,
+  ChevronDown,
+  ChevronUp,
+  Table,
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
+import { excelExportService } from '../services/excelExportService';
 
 export default function SoundingFormPage({
   tanks,
@@ -30,6 +35,7 @@ export default function SoundingFormPage({
   const [shift, setShift] = useState(editRecord?.shift || 1);
   const [recordedBy, setRecordedBy] = useState(editRecord?.recorded_by || '');
   const [notes, setNotes] = useState(editRecord?.notes || '');
+  const [showFormulaBreakdown, setShowFormulaBreakdown] = useState(false);
 
   // State sounding per tangki: { [tankId]: { sounding_cm: '', notes: '' } }
   const [tankInputs, setTankInputs] = useState(() => {
@@ -103,6 +109,7 @@ export default function SoundingFormPage({
     const cm = parseFloat(rawCm) || 0;
     const vol = storageService.calculateTankVolume(tank, cm);
     const factor = storageService.getEffectiveLiterPerCm(tank, cm);
+    const details = storageService.getCalculationDetails(tank, cm);
 
     grandTotalCm += cm;
     grandTotalLiters += vol;
@@ -112,9 +119,45 @@ export default function SoundingFormPage({
       cm,
       factor,
       vol,
+      details,
       notes: tankInputs[tank.id]?.notes || '',
     };
   });
+
+  const handleExportDraft = () => {
+    const items = calculatedRows.map((row) => {
+      let tid = row.tank.id;
+      if (typeof tid !== 'number' && row.tank.server_id && typeof row.tank.server_id === 'number') {
+        tid = row.tank.server_id;
+      }
+      return {
+        tank_id: tid,
+        tank_code: row.tank.code,
+        sounding_cm: row.cm,
+        liter_per_cm: row.factor,
+        volume_liters: row.vol,
+        notes: row.notes,
+      };
+    });
+
+    const draftCalc = {
+      id: editRecord?.id || 'DRAFT_' + Date.now(),
+      calculation_date: date,
+      calculation_time: time,
+      shift: parseInt(shift, 10),
+      recorded_by: recordedBy.trim() || 'Operator Checker',
+      notes: notes.trim(),
+      items,
+      total_sounding_cm: grandTotalCm,
+      total_liters: grandTotalLiters,
+      sync_status: 'draft',
+    };
+
+    excelExportService.exportSingleCalculation(draftCalc, tanks);
+    if (showToast) {
+      showToast('Draft laporan Excel berhasil diunduh', 'success');
+    }
+  };
 
   const handleSubmit = (e, autoSync = false) => {
     e?.preventDefault();
@@ -178,23 +221,35 @@ export default function SoundingFormPage({
               <Calculator className="w-5 h-5" />
             </span>
             <h1 className="text-lg sm:text-xl font-bold text-slate-800">
-              {editRecord ? 'Edit Riwayat Kalkulasi Sounding' : 'Input Sounding Tangki Jetty'}
+              {editRecord ? 'Edit Riwayat Kalkulasi Sounding' : 'Input Sounding Tangki Jetty & Palka'}
             </h1>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Input tinggi sounding (cm) per tangki. Sistem menghitung volume otomatis berdasarkan faktor tera masing-masing tangki.
+            Input tinggi sounding (cm) per tangki. Sistem menghitung volume otomatis berdasarkan rumus kalibrasi master data.
           </p>
         </div>
 
-        {editRecord && (
+        <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
           <button
-            onClick={onCancelEdit}
-            className="self-start sm:self-auto text-xs px-3 py-1.5 border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-100 flex items-center gap-1 font-semibold"
+            type="button"
+            onClick={handleExportDraft}
+            className="text-xs px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg flex items-center gap-1.5 font-semibold transition-colors"
+            title="Export draft hasil kalkulasi saat ini ke Excel"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Batal Edit</span>
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Export Draft Excel</span>
           </button>
-        )}
+
+          {editRecord && (
+            <button
+              onClick={onCancelEdit}
+              className="text-xs px-3 py-1.5 border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-100 flex items-center gap-1 font-semibold"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Batal Edit</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* FORM INPUT SESI */}
@@ -305,7 +360,7 @@ export default function SoundingFormPage({
               <span>Live Kalkulasi Akumulasi</span>
             </div>
             <div className="text-xs text-white/90">
-              Perhitungan otomatis dari {calculatedRows.length} tangki aktif di Jetty
+              Perhitungan otomatis dari {calculatedRows.length} tangki aktif berdasarkan master storage
             </div>
           </div>
 
@@ -335,14 +390,36 @@ export default function SoundingFormPage({
 
       {/* TABEL / KARTU INPUT TANGKI */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+        <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-sky-600" />
-            <span>Pengukuran Sounding Tiap Tangki</span>
-          </h2>
-          <span className="text-xs text-slate-500 font-medium">
-            Faktor tera terpasang dari master
-          </span>
+            <h2 className="text-sm font-semibold text-slate-800">
+              Pengukuran Sounding Tiap Tangki
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowFormulaBreakdown((prev) => !prev)}
+              className="text-xs font-semibold text-sky-700 hover:text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+            >
+              {showFormulaBreakdown ? (
+                <>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Tutup Rumus Detail</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  <span>Tampilkan Rumus Detail Master</span>
+                </>
+              )}
+            </button>
+            <span className="text-xs text-slate-500 font-medium hidden sm:inline">
+              Faktor tera terpasang dari master
+            </span>
+          </div>
         </div>
 
         {/* Desktop Table View */}
@@ -351,7 +428,7 @@ export default function SoundingFormPage({
             <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 uppercase tracking-wider text-xs">
               <tr>
                 <th className="py-3 px-4">Tangki</th>
-                <th className="py-3 px-3">Faktor Nilai Tera</th>
+                <th className="py-3 px-3">Faktor Nilai Tera Master</th>
                 <th className="py-3 px-3 w-44">Tinggi Sounding (cm)</th>
                 <th className="py-3 px-3">Hasil Kalkulasi Volume</th>
                 <th className="py-3 px-4">Catatan</th>
@@ -359,75 +436,104 @@ export default function SoundingFormPage({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {calculatedRows.map((row) => (
-                <tr key={row.tank.id} className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-3 px-4">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-semibold text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded text-xs">
-                        {row.tank.code}
-                      </span>
-                      <span className="font-medium text-slate-800 text-xs">
-                        {row.tank.name}
-                      </span>
-                    </div>
-                  </td>
-
-                  <td className="py-3 px-3">
-                    {row.tank.calibration_type === 'TABLE' ? (
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-mono font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded text-xs border border-purple-200 inline-flex items-center gap-1 w-fit">
-                          <span>📊 Tabel Tera</span>
-                          <span className="text-[10px] text-purple-500 font-normal">({row.tank.sounding_table?.length || 0} pts)</span>
+                <React.Fragment key={row.tank.id}>
+                  <tr className="hover:bg-slate-50/60 transition-colors">
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-semibold text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded text-xs">
+                          {row.tank.code}
                         </span>
-                        {row.cm > 0 && (
-                          <span className="text-[11px] text-slate-500 font-mono">
-                            1 cm ≈ {row.factor.toFixed(1)} L
-                          </span>
-                        )}
+                        <span className="font-medium text-slate-800 text-xs">
+                          {row.tank.name}
+                        </span>
                       </div>
-                    ) : (
-                      <span className="font-mono font-semibold text-sky-700 bg-sky-50 px-2 py-1 rounded text-xs border border-sky-100">
-                        1 cm = {row.factor} L
-                      </span>
-                    )}
-                  </td>
+                    </td>
 
-                  <td className="py-3 px-3">
-                    <div className="relative">
+                    <td className="py-3 px-3">
+                      {row.tank.calibration_type === 'TABLE' ? (
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-mono font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded text-xs border border-purple-200 inline-flex items-center gap-1 w-fit">
+                            <Table className="w-3 h-3" />
+                            <span>Tabel Tera</span>
+                            <span className="text-[10px] text-purple-500 font-normal">
+                              ({row.tank.sounding_table?.length || 0} pts)
+                            </span>
+                          </span>
+                          {row.cm > 0 && (
+                            <span className="text-[11px] text-slate-500 font-mono">
+                              1 cm ≈ {row.factor.toFixed(1)} L
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="font-mono font-semibold text-sky-700 bg-sky-50 px-2 py-1 rounded text-xs border border-sky-100">
+                          1 cm = {row.factor} L
+                        </span>
+                      )}
+                    </td>
+
+                    <td className="py-3 px-3">
+                      <div className="relative">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder="0"
+                          value={tankInputs[row.tank.id]?.sounding_cm ?? ''}
+                          onChange={(e) =>
+                            handleInputChange(row.tank.id, 'sounding_cm', e.target.value)
+                          }
+                          className="w-full font-mono text-sm font-semibold px-3 py-1.5 border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
+                        />
+                        <span className="absolute right-2.5 top-2 text-xs font-medium text-slate-400">
+                          cm
+                        </span>
+                      </div>
+                    </td>
+
+                    <td className="py-3 px-3">
+                      <div className="font-mono text-sm font-bold text-emerald-600 bg-emerald-50/60 px-2.5 py-1 rounded border border-emerald-100 inline-block">
+                        {row.vol.toLocaleString('id-ID')} L
+                      </div>
+                    </td>
+
+                    <td className="py-3 px-4">
                       <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        placeholder="0"
-                        value={tankInputs[row.tank.id]?.sounding_cm ?? ''}
+                        type="text"
+                        placeholder="Ket. kondisi..."
+                        value={tankInputs[row.tank.id]?.notes ?? ''}
                         onChange={(e) =>
-                          handleInputChange(row.tank.id, 'sounding_cm', e.target.value)
+                          handleInputChange(row.tank.id, 'notes', e.target.value)
                         }
-                        className="w-full font-mono text-sm font-semibold px-3 py-1.5 border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
+                        className="w-full text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-slate-50/40"
                       />
-                      <span className="absolute right-2.5 top-2 text-xs font-medium text-slate-400">
-                        cm
-                      </span>
-                    </div>
-                  </td>
+                    </td>
+                  </tr>
 
-                  <td className="py-3 px-3">
-                    <div className="font-mono text-sm font-bold text-emerald-600 bg-emerald-50/60 px-2.5 py-1 rounded border border-emerald-100 inline-block">
-                      {row.vol.toLocaleString('id-ID')} L
-                    </div>
-                  </td>
-
-                  <td className="py-3 px-4">
-                    <input
-                      type="text"
-                      placeholder="Ket. kondisi..."
-                      value={tankInputs[row.tank.id]?.notes ?? ''}
-                      onChange={(e) =>
-                        handleInputChange(row.tank.id, 'notes', e.target.value)
-                      }
-                      className="w-full text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-slate-50/40"
-                    />
-                  </td>
-                </tr>
+                  {/* Baris Rincian Rumus jika toggle aktif */}
+                  {showFormulaBreakdown && (
+                    <tr className="bg-slate-50/80">
+                      <td colSpan="5" className="px-4 py-2 text-xs border-b border-slate-200/80">
+                        <div className="p-2.5 bg-white rounded-lg border border-slate-200 space-y-1 font-mono text-[11px]">
+                          <div className="flex items-center justify-between text-slate-600">
+                            <span className="font-semibold text-sky-800">
+                              Metode: {row.details.method_label}
+                            </span>
+                            <span className="text-slate-500">
+                              Acuan: {row.details.master_reference}
+                            </span>
+                          </div>
+                          <div className="text-slate-700">
+                            Rumus: <span className="font-semibold text-slate-900">{row.details.formula_math}</span>
+                          </div>
+                          <div className="text-emerald-700 font-semibold">
+                            Substitusi: {row.details.formula_substitution}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
               ))}
             </tbody>
           </table>
@@ -495,6 +601,15 @@ export default function SoundingFormPage({
                 </div>
               </div>
 
+              {/* Rincian Rumus Mobile jika aktif */}
+              {showFormulaBreakdown && (
+                <div className="p-2 bg-white rounded-lg border border-slate-200 text-[11px] font-mono space-y-1">
+                  <div className="text-sky-800 font-semibold">{row.details.formula_name}</div>
+                  <div className="text-slate-600">{row.details.formula_math}</div>
+                  <div className="text-emerald-700">{row.details.formula_substitution}</div>
+                </div>
+              )}
+
               <div>
                 <input
                   type="text"
@@ -513,6 +628,15 @@ export default function SoundingFormPage({
 
       {/* ACTION BUTTONS */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pb-6">
+        <button
+          type="button"
+          onClick={handleExportDraft}
+          className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-semibold rounded-lg text-sm shadow-xs transition-all flex items-center justify-center gap-2"
+        >
+          <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+          <span>Export Draft ke Excel</span>
+        </button>
+
         <button
           type="button"
           onClick={(e) => handleSubmit(e, false)}
