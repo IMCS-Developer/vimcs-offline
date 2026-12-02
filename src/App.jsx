@@ -140,8 +140,6 @@ export default function App() {
 
     if (autoSyncDirect && isOnline && isServerReachable) {
       handleSyncAll();
-    } else {
-      setActiveTab('history');
     }
     return saved;
   };

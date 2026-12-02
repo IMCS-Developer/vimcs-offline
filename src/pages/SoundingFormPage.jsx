@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Calculator,
   Save,
@@ -28,6 +28,9 @@ export default function SoundingFormPage({
 }) {
   const activeTanks = tanks.filter((t) => t.is_active);
 
+  const topRef = useRef(null);
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
+
   const [date, setDate] = useState(
     editRecord?.calculation_date || new Date().toISOString().split('T')[0]
   );
@@ -36,9 +39,13 @@ export default function SoundingFormPage({
       new Date().toTimeString().split(' ')[0].substring(0, 5)
   );
   const [shift, setShift] = useState(editRecord?.shift || 1);
-  const [soundingType, setSoundingType] = useState(
-    (editRecord?.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START'
-  );
+  const [soundingType, setSoundingType] = useState(() => {
+    if (editRecord?.sounding_type) {
+      const t = editRecord.sounding_type.toUpperCase();
+      return t === 'END' ? 'END' : t === 'START' ? 'START' : '';
+    }
+    return '';
+  });
   const [recordedBy, setRecordedBy] = useState(editRecord?.recorded_by || '');
   const [notes, setNotes] = useState(editRecord?.notes || '');
   const [showFormulaBreakdown, setShowFormulaBreakdown] = useState(false);
@@ -76,7 +83,8 @@ export default function SoundingFormPage({
       setDate(editRecord.calculation_date);
       setTime(editRecord.calculation_time || '06:00');
       setShift(editRecord.shift || 1);
-      setSoundingType((editRecord.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START');
+      const t = (editRecord.sounding_type || '').toUpperCase();
+      setSoundingType(t === 'END' ? 'END' : t === 'START' ? 'START' : '');
       setRecordedBy(editRecord.recorded_by || '');
       setNotes(editRecord.notes || '');
 
@@ -132,6 +140,10 @@ export default function SoundingFormPage({
   });
 
   const handleExportDraft = () => {
+    if (!soundingType) {
+      showToast('Silakan pilih Tipe Sounding (START atau END) terlebih dahulu', 'error');
+      return;
+    }
     const items = calculatedRows.map((row) => {
       let tid = row.tank.id;
       if (typeof tid !== 'number' && row.tank.server_id && typeof row.tank.server_id === 'number') {
@@ -200,6 +212,10 @@ export default function SoundingFormPage({
       showToast('Nama petugas checker harus diisi', 'error');
       return;
     }
+    if (!soundingType) {
+      showToast('Silakan pilih Tipe Sounding (START atau END) terlebih dahulu', 'error');
+      return;
+    }
 
     const items = calculatedRows.map((row) => {
       let tid = row.tank.id;
@@ -230,20 +246,51 @@ export default function SoundingFormPage({
       total_liters: grandTotalLiters,
     };
 
+    const wasEdit = Boolean(editRecord);
+    const savedType = soundingType;
     onSave(payload, autoSync);
-    if (!editRecord) {
-      // Reset form sounding cm
-      const resetInputs = {};
-      activeTanks.forEach((tank) => {
-        resetInputs[tank.id] = { sounding_cm: '', notes: '' };
-      });
-      setTankInputs(resetInputs);
-      setNotes('');
-    }
+
+    // Reset input sounding cm, catatan, dan tipe START/END (tanggal, waktu, shift, checker tetap dipertahankan)
+    const resetInputs = {};
+    activeTanks.forEach((tank) => {
+      resetInputs[tank.id] = { sounding_cm: '', notes: '' };
+    });
+    setTankInputs(resetInputs);
+    setNotes('');
+    setSoundingType('');
+
+    setSaveSuccessMsg(
+      wasEdit
+        ? `Data sounding (${savedType}) berhasil diperbarui. Silakan pilih tipe START atau END untuk input berikutnya.`
+        : `Data sounding (${savedType}) berhasil disimpan! Silakan pilih tipe START atau END untuk input berikutnya.`
+    );
+
+    // Scroll ke bagian atas halaman agar siap input kembali
+    requestAnimationFrame(() => {
+      topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      topRef.current?.closest('main')?.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
   };
 
   return (
-    <div className="space-y-5 max-w-4xl mx-auto w-full overflow-x-hidden">
+    <div ref={topRef} className="space-y-5 max-w-4xl mx-auto w-full overflow-x-hidden">
+      {/* Alert Success setelah simpan */}
+      {saveSuccessMsg && (
+        <div className="bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl p-3.5 shadow-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{saveSuccessMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSaveSuccessMsg('')}
+            className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 px-2 py-1 rounded hover:bg-emerald-100 shrink-0"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
       {/* Header title */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
         <div>
@@ -370,13 +417,23 @@ export default function SoundingFormPage({
 
         {/* Tipe Sounding: START (Sebelum Penggunaan) vs END (Setelah Penggunaan) */}
         <div className="pt-1">
-          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-            Tipe Sounding (Status Penggunaan)
-          </label>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <label className="block text-xs font-semibold text-slate-700">
+              Tipe Sounding (Status Penggunaan) <span className="text-rose-500">*</span>
+            </label>
+            {!soundingType && (
+              <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                Wajib dipilih manual (START / END)
+              </span>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => setSoundingType('START')}
+              onClick={() => {
+                setSoundingType('START');
+                if (saveSuccessMsg) setSaveSuccessMsg('');
+              }}
               className={`p-3 rounded-xl border text-left transition-all flex items-center justify-between ${
                 soundingType === 'START'
                   ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-500/20 shadow-xs'
@@ -404,7 +461,10 @@ export default function SoundingFormPage({
 
             <button
               type="button"
-              onClick={() => setSoundingType('END')}
+              onClick={() => {
+                setSoundingType('END');
+                if (saveSuccessMsg) setSaveSuccessMsg('');
+              }}
               className={`p-3 rounded-xl border text-left transition-all flex items-center justify-between ${
                 soundingType === 'END'
                   ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-500/20 shadow-xs'
