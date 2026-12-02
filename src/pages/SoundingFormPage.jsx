@@ -62,7 +62,10 @@ export default function SoundingFormPage({
         );
         const key = matched ? matched.id : (item.tank_id || item.tank);
         initial[key] = {
-          sounding_cm: item.sounding_cm || '',
+          sounding_cm:
+            item.sounding_cm !== undefined && item.sounding_cm !== null && Number(item.sounding_cm) !== 0
+              ? String(item.sounding_cm)
+              : '',
           notes: item.notes || '',
         };
       });
@@ -97,7 +100,10 @@ export default function SoundingFormPage({
         );
         const key = matched ? matched.id : (item.tank_id || item.tank);
         loaded[key] = {
-          sounding_cm: item.sounding_cm,
+          sounding_cm:
+            item.sounding_cm !== undefined && item.sounding_cm !== null && Number(item.sounding_cm) !== 0
+              ? String(item.sounding_cm)
+              : '',
           notes: item.notes || '',
         };
       });
@@ -106,11 +112,24 @@ export default function SoundingFormPage({
   }, [editRecord]);
 
   const handleInputChange = (tankId, field, val) => {
+    let cleanVal = val;
+    if (field === 'sounding_cm') {
+      // Izinkan string kosong, digit 0-9, dan maksimal satu pemisah desimal (. atau ,)
+      cleanVal = String(val).replace(/[^0-9.,]/g, '');
+      const sepMatch = cleanVal.match(/[.,]/);
+      if (sepMatch) {
+        const idx = sepMatch.index;
+        const sep = sepMatch[0];
+        const before = cleanVal.slice(0, idx);
+        const after = cleanVal.slice(idx + 1).replace(/[.,]/g, '');
+        cleanVal = `${before}${sep}${after}`;
+      }
+    }
     setTankInputs((prev) => ({
       ...prev,
       [tankId]: {
         ...prev[tankId],
-        [field]: val,
+        [field]: cleanVal,
       },
     }));
   };
@@ -121,7 +140,7 @@ export default function SoundingFormPage({
 
   const calculatedRows = activeTanks.map((tank) => {
     const rawCm = tankInputs[tank.id]?.sounding_cm;
-    const cm = parseFloat(rawCm) || 0;
+    const cm = parseFloat(String(rawCm ?? '').replace(',', '.')) || 0;
     const vol = storageService.calculateTankVolume(tank, cm);
     const factor = storageService.getEffectiveLiterPerCm(tank, cm);
     const details = storageService.getCalculationDetails(tank, cm);
@@ -694,15 +713,15 @@ export default function SoundingFormPage({
                     <td className="py-3 px-3">
                       <div className="relative">
                         <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          placeholder="0"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder="Isi cm"
                           value={tankInputs[row.tank.id]?.sounding_cm ?? ''}
                           onChange={(e) =>
                             handleInputChange(row.tank.id, 'sounding_cm', e.target.value)
                           }
-                          className="w-full font-mono text-sm font-semibold px-3 py-1.5 border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
+                          className="w-full font-mono text-sm font-semibold px-3 pr-9 py-1.5 border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white placeholder:text-slate-300 placeholder:font-normal"
                         />
                         <span className="absolute right-2.5 top-2 text-xs font-medium text-slate-400">
                           cm
@@ -818,15 +837,15 @@ export default function SoundingFormPage({
                   </label>
                   <div className="relative">
                     <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      placeholder="0"
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      placeholder="Isi cm"
                       value={tankInputs[row.tank.id]?.sounding_cm ?? ''}
                       onChange={(e) =>
                         handleInputChange(row.tank.id, 'sounding_cm', e.target.value)
                       }
-                      className="w-full font-mono text-sm font-semibold px-3 py-1.5 border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500 bg-white"
+                      className="w-full font-mono text-sm font-semibold px-3 pr-8 py-1.5 border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500 bg-white placeholder:text-slate-300 placeholder:font-normal"
                     />
                     <span className="absolute right-2 top-2 text-xs font-medium text-slate-400">
                       cm
