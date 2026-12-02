@@ -1,7 +1,7 @@
 /**
  * VIMCS Offline Excel Export Service
  * Menghasilkan file Excel (.xlsx) 1 sheet dengan format tabel per tanggal:
- * Tanggal | [Tiap Tangki: Sounding Awal (cm, qty (L)), Sounding Akhir (cm, qty (L)), Selisih (L)] | TOTAL (Sounding Awal, Sounding Akhir)
+ * Tanggal | [Tiap Tangki: Sounding Awal (cm, Qty (L)), Sounding Akhir (cm, Qty (L)), Selisih (L)] | TOTAL (Sounding Awal, Sounding Akhir)
  */
 
 import * as XLSXStyle from 'xlsx-js-style';
@@ -189,7 +189,7 @@ function resolveItemCmAndQty(item, tank) {
 /**
  * Membangun 1 Worksheet tunggal sesuai format:
  * Judul di atas tabel, lalu tabel 3 baris header:
- * tanggal | Tangki X (sounding awal: cm, qty (L) | sounding akhir: cm, qty (L) | selisih (L)) ... | TOTAL (sounding awal, sounding akhir)
+ * tanggal | Tangki X (Sounding Awal: cm, Qty (L) | Sounding Akhir: cm, Qty (L) | Selisih (L)) ... | TOTAL (Sounding Awal, Sounding Akhir)
  */
 function buildSingleSheetSoundingReport(calculations = [], tanksList = [], titleText = 'LAPORAN HASIL SOUNDING TANGKI') {
   const ws = {};
@@ -232,7 +232,7 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
   rowsMeta[hRow3] = { hpt: 20 };
 
   // Kolom 0: tanggal (merge 3 baris)
-  setCell(ws, hRow1, 0, 'tanggal', {
+  setCell(ws, hRow1, 0, 'Tanggal', {
     fill: { fgColor: { rgb: COLORS.dateHeaderBg } },
     font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: COLORS.white } },
     alignment: { horizontal: 'center', vertical: 'center' },
@@ -263,8 +263,8 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
       border: BORDERS.header,
     });
 
-    // Baris 2: sounding awal (merge 2 kolom)
-    setCell(ws, hRow2, baseCol, 'sounding awal', {
+    // Baris 2: Sounding Awal (merge 2 kolom)
+    setCell(ws, hRow2, baseCol, 'Sounding Awal', {
       fill: { fgColor: { rgb: COLORS.white } },
       font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } },
       alignment: { horizontal: 'center', vertical: 'center' },
@@ -276,8 +276,8 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
       border: BORDERS.header,
     });
 
-    // Baris 2: sounding akhir (merge 2 kolom)
-    setCell(ws, hRow2, baseCol + 2, 'sounding akhir', {
+    // Baris 2: Sounding Akhir (merge 2 kolom)
+    setCell(ws, hRow2, baseCol + 2, 'Sounding Akhir', {
       fill: { fgColor: { rgb: COLORS.white } },
       font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } },
       alignment: { horizontal: 'center', vertical: 'center' },
@@ -289,8 +289,8 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
       border: BORDERS.header,
     });
 
-    // Baris 2-3: selisih (L) (merge 2 baris)
-    setCell(ws, hRow2, baseCol + 4, 'selisih (L)', {
+    // Baris 2-3: Selisih (L) (merge 2 baris)
+    setCell(ws, hRow2, baseCol + 4, 'Selisih (L)', {
       fill: { fgColor: { rgb: palette.subBg } },
       font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.textDark } },
       alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
@@ -302,12 +302,12 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
       border: BORDERS.header,
     });
 
-    // Baris 3: cm & qty (L)
+    // Baris 3: cm & Qty (L)
     const subCols = [
       { offset: 0, text: 'cm' },
-      { offset: 1, text: 'qty (L)' },
+      { offset: 1, text: 'Qty (L)' },
       { offset: 2, text: 'cm' },
-      { offset: 3, text: 'qty (L)' },
+      { offset: 3, text: 'Qty (L)' },
     ];
     subCols.forEach((sc) => {
       setCell(ws, hRow3, baseCol + sc.offset, sc.text, {
@@ -332,8 +332,8 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
     border: BORDERS.header,
   });
 
-  // TOTAL -> sounding awal (merge baris 2-3)
-  setCell(ws, hRow2, totalCol, 'sounding awal', {
+  // TOTAL -> Sounding Awal (merge baris 2-3)
+  setCell(ws, hRow2, totalCol, 'Sounding Awal', {
     fill: { fgColor: { rgb: COLORS.white } },
     font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.totalHeaderText } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
@@ -345,8 +345,8 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
     border: BORDERS.header,
   });
 
-  // TOTAL -> sounding akhir (merge baris 2-3)
-  setCell(ws, hRow2, totalCol + 1, 'sounding akhir', {
+  // TOTAL -> Sounding Akhir (merge baris 2-3)
+  setCell(ws, hRow2, totalCol + 1, 'Sounding Akhir', {
     fill: { fgColor: { rgb: COLORS.white } },
     font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.totalHeaderText } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
@@ -440,7 +440,7 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
         if (awal) totalAwalQty += awal.qty;
         if (akhir) totalAkhirQty += akhir.qty;
 
-        // Sounding Awal: cm & qty (L)
+        // Sounding Awal: cm & Qty (L)
         if (awal) {
           setCell(ws, r, baseCol, awal.cm, {
             fill: { fgColor: { rgb: rowBg } },
@@ -471,7 +471,7 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
           });
         }
 
-        // Sounding Akhir: cm & qty (L)
+        // Sounding Akhir: cm & Qty (L)
         if (akhir) {
           setCell(ws, r, baseCol + 2, akhir.cm, {
             fill: { fgColor: { rgb: rowBg } },
@@ -502,7 +502,7 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
           });
         }
 
-        // Selisih (L) = sounding akhir qty - sounding awal qty
+        // Selisih (L) = Sounding Akhir qty - Sounding Awal qty
         if (awal && akhir) {
           const selisih = round2(akhir.qty - awal.qty);
           setCell(ws, r, baseCol + 4, selisih, {
@@ -527,7 +527,7 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
         }
       });
 
-      // TOTAL: sounding awal & sounding akhir
+      // TOTAL: Sounding Awal & Sounding Akhir
       totalAwalQty = round2(totalAwalQty);
       totalAkhirQty = round2(totalAkhirQty);
 
@@ -573,13 +573,13 @@ function buildSingleSheetSoundingReport(calculations = [], tanksList = [], title
   const cols = [{ wch: 14 }]; // tanggal
   tanks.forEach(() => {
     cols.push({ wch: 9 });  // cm
-    cols.push({ wch: 13 }); // qty (L)
+    cols.push({ wch: 13 }); // Qty (L)
     cols.push({ wch: 9 });  // cm
-    cols.push({ wch: 13 }); // qty (L)
-    cols.push({ wch: 13 }); // selisih (L)
+    cols.push({ wch: 13 }); // Qty (L)
+    cols.push({ wch: 13 }); // Selisih (L)
   });
-  cols.push({ wch: 16 }); // TOTAL sounding awal
-  cols.push({ wch: 16 }); // TOTAL sounding akhir
+  cols.push({ wch: 16 }); // TOTAL Sounding Awal
+  cols.push({ wch: 16 }); // TOTAL Sounding Akhir
 
   ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(r - 1, hRow3), c: maxCols } });
   ws['!merges'] = merges;
@@ -600,7 +600,7 @@ export const excelExportService = {
     const tanksList = allTanks.length > 0 ? allTanks : storageService.getTanks();
     const calcsList = allCalculations.length > 0 ? allCalculations : storageService.getCalculations();
 
-    // Kumpulkan semua rekaman pada tanggal yang sama agar sounding awal & akhir tampil berpasangan
+    // Kumpulkan semua rekaman pada tanggal yang sama agar Sounding Awal & akhir tampil berpasangan
     const sameDateCalcs = calcsList.filter(
       (c) => c?.calculation_date === calc.calculation_date && c?.id !== calc.id
     );
