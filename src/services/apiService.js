@@ -283,6 +283,135 @@ export const apiService = {
   },
 
   /**
+   * Normalisasi 1 record kalkulasi dari server agar seragam dengan format penyimpanan lokal
+   */
+  normalizeServerCalculation(srv) {
+    if (!srv || typeof srv !== 'object') return null;
+    const srvIdNum = typeof srv.id === 'number' ? srv.id : parseInt(srv.id, 10);
+    const normalizedType = String(srv.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START';
+    const normalizedItems = (Array.isArray(srv.items) ? srv.items : []).map((it) => ({
+      tank_id: it.tank ?? it.tank_id ?? null,
+      tank_code: it.tank_code || '',
+      tank_name: it.tank_name || '',
+      sounding_cm: parseFloat(it.sounding_cm) || 0,
+      liter_per_cm: parseFloat(it.liter_per_cm) || 0,
+      volume_liters: parseFloat(it.volume_liters) || 0,
+      notes: it.notes || '',
+    }));
+
+    return {
+      id: !isNaN(srvIdNum) ? `srv_${srvIdNum}` : String(srv.id || ''),
+      server_id: !isNaN(srvIdNum) ? srvIdNum : null,
+      calculation_date: srv.calculation_date || '',
+      calculation_time: srv.calculation_time || '06:00',
+      shift: parseInt(srv.shift, 10) || 1,
+      sounding_type: normalizedType,
+      recorded_by: srv.recorded_by || '',
+      notes: srv.notes || '',
+      items: normalizedItems,
+      total_sounding_cm: parseFloat(srv.total_sounding_cm) || 0,
+      total_liters: parseFloat(srv.total_liters) || 0,
+      sounding_summary: srv.sounding_summary || '',
+      sync_status: 'synced',
+      created_at: srv.created_at || '',
+      updated_at: srv.updated_at || '',
+    };
+  },
+
+  /**
+   * Ambil riwayat kalkulasi secara terpaginasi dari server (GET /api/jetty-calculations/?page=&page_size=)
+   */
+  async getCalculationsPaginated({
+    page = 1,
+    pageSize = 10,
+    search = '',
+    shift = 'ALL',
+    soundingType = 'ALL',
+    signal,
+  } = {}) {
+    try {
+      const queryParams = {
+        page,
+        page_size: pageSize,
+      };
+      if (search && search.trim()) {
+        queryParams.search = search.trim();
+      }
+      if (shift && String(shift).toUpperCase() !== 'ALL') {
+        queryParams.shift = shift;
+      }
+      if (soundingType && String(soundingType).toUpperCase() !== 'ALL') {
+        queryParams.sounding_type = soundingType;
+      }
+
+      const response = await fetch(this.buildUrl('jetty-calculations/', queryParams), {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      const data = await response.json();
+
+      // Kompatibel dengan response terpaginasi DRF maupun fallback array mentah
+      if (Array.isArray(data)) {
+        const normalized = data.map((r) => this.normalizeServerCalculation(r)).filter(Boolean);
+        const total = normalized.length;
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        const safePage = Math.min(Math.max(1, page), totalPages);
+        const startIdx = (safePage - 1) * pageSize;
+        return {
+          success: true,
+          results: normalized.slice(startIdx, startIdx + pageSize),
+          count: total,
+          totalPages,
+          currentPage: safePage,
+          pageSize,
+          hasNext: safePage < totalPages,
+          hasPrevious: safePage > 1,
+        };
+      }
+
+      const rawResults = Array.isArray(data?.results) ? data.results : [];
+      const normalized = rawResults.map((r) => this.normalizeServerCalculation(r)).filter(Boolean);
+      const count = typeof data?.count === 'number' ? data.count : normalized.length;
+      const effectivePageSize = typeof data?.page_size === 'number' && data.page_size > 0 ? data.page_size : pageSize;
+      const totalPages =
+        typeof data?.total_pages === 'number'
+          ? Math.max(1, data.total_pages)
+          : Math.max(1, Math.ceil(count / effectivePageSize));
+      const currentPage = typeof data?.current_page === 'number' ? data.current_page : page;
+
+      return {
+        success: true,
+        results: normalized,
+        count,
+        totalPages,
+        currentPage,
+        pageSize: effectivePageSize,
+        hasNext: Boolean(data?.next) || currentPage < totalPages,
+        hasPrevious: Boolean(data?.previous) || currentPage > 1,
+      };
+    } catch (e) {
+      if (e?.name === 'AbortError') {
+        return { success: false, aborted: true, results: [], count: 0, totalPages: 1, currentPage: page, pageSize };
+      }
+      return {
+        success: false,
+        message: e.message || 'Gagal memuat riwayat kalkulasi dari server',
+        results: [],
+        count: 0,
+        totalPages: 1,
+        currentPage: page,
+        pageSize,
+      };
+    }
+  },
+
+  /**
    * Tarik riwayat transaksi kalkulasi dari server ke lokal (Server -> Client)
    */
   async pullCalculations() {

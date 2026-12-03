@@ -268,6 +268,7 @@ export default function App() {
               onDelete={handleDeleteCalculation}
               onSyncAll={handleSyncAll}
               isSyncing={isSyncing}
+              isServerReachable={isOnline && isServerReachable}
             />
           )}
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   History,
   Search,
@@ -15,10 +15,36 @@ import {
   Calculator,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   AlertTriangle,
+  Loader2,
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
+import { apiService } from '../services/apiService';
 import { excelExportService } from '../services/excelExportService';
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50];
+
+function buildPageNumbers(current, total) {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages = [1];
+  if (current > 3) {
+    pages.push('...');
+  }
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  for (let p = start; p <= end; p++) {
+    pages.push(p);
+  }
+  if (current < total - 2) {
+    pages.push('...');
+  }
+  pages.push(total);
+  return pages;
+}
 
 export default function CalculationHistoryPage({
   calculations = [],
@@ -27,14 +53,100 @@ export default function CalculationHistoryPage({
   onDelete,
   onSyncAll,
   isSyncing,
+  isServerReachable = false,
 }) {
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [syncFilter, setSyncFilter] = useState('ALL');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [selectedCalc, setSelectedCalc] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [expandedItems, setExpandedItems] = useState({});
+
+  // State pagination server
+  const [serverPageData, setServerPageData] = useState({
+    results: [],
+    count: 0,
+    totalPages: 1,
+    currentPage: 1,
+  });
+  const [isLoadingPage, setIsLoadingPage] = useState(false);
+  const [isUsingServerPagination, setIsUsingServerPagination] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const prevIsSyncingRef = useRef(isSyncing);
+
+  // Debounce search agar tidak terlalu sering memanggil backend
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Reset halaman ke 1 setiap kali filter atau ukuran halaman berubah
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, shiftFilter, typeFilter, syncFilter, pageSize]);
+
+  // Refresh halaman server setelah proses sync selesai
+  useEffect(() => {
+    if (prevIsSyncingRef.current && !isSyncing) {
+      setRefreshTick((t) => t + 1);
+    }
+    prevIsSyncingRef.current = isSyncing;
+  }, [isSyncing]);
+
+  // Ambil data terpaginasi dari backend saat online & bukan filter khusus offline
+  const shouldFetchServer = isServerReachable && syncFilter !== 'pending_sync';
+
+  useEffect(() => {
+    if (!shouldFetchServer) {
+      setIsUsingServerPagination(false);
+      setIsLoadingPage(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsLoadingPage(true);
+
+    apiService
+      .getCalculationsPaginated({
+        page: currentPage,
+        pageSize,
+        search: debouncedSearch,
+        shift: shiftFilter,
+        soundingType: typeFilter,
+        signal: controller.signal,
+      })
+      .then((res) => {
+        if (res.aborted) return;
+        if (res.success) {
+          setServerPageData({
+            results: res.results,
+            count: res.count,
+            totalPages: res.totalPages,
+            currentPage: res.currentPage,
+          });
+          setIsUsingServerPagination(true);
+        } else {
+          setIsUsingServerPagination(false);
+        }
+        setIsLoadingPage(false);
+      });
+
+    return () => controller.abort();
+  }, [
+    shouldFetchServer,
+    currentPage,
+    pageSize,
+    debouncedSearch,
+    shiftFilter,
+    typeFilter,
+    refreshTick,
+  ]);
 
   // Toggle detail langkah rumus per item tangki
   const toggleItemSteps = (itemIdx) => {
@@ -44,38 +156,94 @@ export default function CalculationHistoryPage({
     }));
   };
 
-  // Filter logika
-  const filtered = calculations.filter((calc) => {
-    if (shiftFilter !== 'ALL' && calc.shift.toString() !== shiftFilter) {
-      return false;
-    }
-    const calcType = (calc.sounding_type || 'START').toUpperCase();
-    if (typeFilter !== 'ALL' && calcType !== typeFilter) {
-      return false;
-    }
-    if (syncFilter !== 'ALL' && calc.sync_status !== syncFilter) {
-      return false;
-    }
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      const matchChecker = (calc.recorded_by || '').toLowerCase().includes(q);
-      const matchNotes = (calc.notes || '').toLowerCase().includes(q);
-      const matchSummary = (calc.sounding_summary || '').toLowerCase().includes(q);
-      const matchDate = (calc.calculation_date || '').includes(q);
-      const matchType = calcType.toLowerCase().includes(q);
-      if (!matchChecker && !matchNotes && !matchSummary && !matchDate && !matchType) {
+  // Filter logika lokal (untuk mode offline / pending_sync / fallback)
+  const filtered = useMemo(() => {
+    return calculations.filter((calc) => {
+      if (shiftFilter !== 'ALL' && calc.shift.toString() !== shiftFilter) {
         return false;
       }
+      const calcType = (calc.sounding_type || 'START').toUpperCase();
+      if (typeFilter !== 'ALL' && calcType !== typeFilter) {
+        return false;
+      }
+      if (syncFilter !== 'ALL' && calc.sync_status !== syncFilter) {
+        return false;
+      }
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const matchChecker = (calc.recorded_by || '').toLowerCase().includes(q);
+        const matchNotes = (calc.notes || '').toLowerCase().includes(q);
+        const matchSummary = (calc.sounding_summary || '').toLowerCase().includes(q);
+        const matchDate = (calc.calculation_date || '').includes(q);
+        const matchType = calcType.toLowerCase().includes(q);
+        if (!matchChecker && !matchNotes && !matchSummary && !matchDate && !matchType) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [calculations, shiftFilter, typeFilter, syncFilter, search]);
+
+  // Data pending_sync lokal yang cocok dengan filter (ditampilkan di halaman 1 saat mode server + ALL)
+  const matchingPendingLocal = useMemo(() => {
+    if (!isUsingServerPagination || syncFilter !== 'ALL') return [];
+    return filtered.filter((c) => c.sync_status === 'pending_sync');
+  }, [isUsingServerPagination, syncFilter, filtered]);
+
+  // Hitung metadata pagination aktif (Server vs Lokal)
+  const totalItems = isUsingServerPagination ? serverPageData.count : filtered.length;
+  const totalPages = isUsingServerPagination
+    ? Math.max(1, serverPageData.totalPages)
+    : Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
+
+  const paginatedItems = useMemo(() => {
+    if (isUsingServerPagination) {
+      if (safeCurrentPage === 1 && matchingPendingLocal.length > 0) {
+        return [...matchingPendingLocal, ...serverPageData.results];
+      }
+      return serverPageData.results;
     }
-    return true;
-  });
+    const startIdx = (safeCurrentPage - 1) * pageSize;
+    return filtered.slice(startIdx, startIdx + pageSize);
+  }, [
+    isUsingServerPagination,
+    safeCurrentPage,
+    matchingPendingLocal,
+    serverPageData.results,
+    filtered,
+    pageSize,
+  ]);
+
+  // Pool referensi untuk menghitung Cross-Day Variance secara akurat
+  const variancePool = useMemo(() => {
+    if (!isUsingServerPagination) return calculations;
+    const map = new Map();
+    calculations.forEach((c) => map.set(c.server_id ? `srv_${c.server_id}` : c.id, c));
+    serverPageData.results.forEach((c) => {
+      const key = c.server_id ? `srv_${c.server_id}` : c.id;
+      if (!map.has(key)) map.set(key, c);
+    });
+    return Array.from(map.values());
+  }, [isUsingServerPagination, calculations, serverPageData.results]);
+
+  const startItemNumber = totalItems === 0 ? 0 : (safeCurrentPage - 1) * pageSize + 1;
+  const endItemNumber = Math.min(safeCurrentPage * pageSize, totalItems);
+  const pageNumbers = useMemo(
+    () => buildPageNumbers(safeCurrentPage, totalPages),
+    [safeCurrentPage, totalPages]
+  );
 
   const pendingList = calculations.filter((c) => c.sync_status === 'pending_sync');
 
   // Hitung variance untuk modal detail yang sedang dibuka
   const selectedVariance = selectedCalc
-    ? storageService.getCrossDayVariance(selectedCalc, calculations)
+    ? storageService.getCrossDayVariance(selectedCalc, variancePool)
     : null;
+
+  const exportList = isUsingServerPagination && paginatedItems.length > 0 && filtered.length === 0
+    ? paginatedItems
+    : filtered;
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto w-full overflow-x-hidden">
@@ -91,20 +259,21 @@ export default function CalculationHistoryPage({
             </h1>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Daftar sesi sounding yang tersimpan di browser ({calculations.length} rekaman) lengkap dengan audit rumus per cm.
+            Daftar sesi sounding ({totalItems} rekaman{' '}
+            {isUsingServerPagination ? 'dari server' : 'tersimpan di browser'}) lengkap dengan audit rumus per cm.
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           {/* Tombol Export Semua ke Excel */}
-          {filtered.length > 0 && (
+          {exportList.length > 0 && (
             <button
-              onClick={() => excelExportService.exportMultipleCalculations(filtered, tanks)}
+              onClick={() => excelExportService.exportMultipleCalculations(exportList, tanks)}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5"
               title="Download rekapitulasi data dan rumus lengkap ke file Excel (.xlsx)"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Export Excel ({filtered.length})</span>
+              <span>Export Excel ({exportList.length})</span>
             </button>
           )}
 
@@ -194,16 +363,25 @@ export default function CalculationHistoryPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.length === 0 ? (
+              {isLoadingPage ? (
+                <tr>
+                  <td colSpan="8" className="py-10 text-center text-slate-400 text-xs">
+                    <div className="inline-flex items-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
+                      <span>Memuat riwayat kalkulasi halaman {safeCurrentPage}...</span>
+                    </div>
+                  </td>
+                </tr>
+              ) : paginatedItems.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="py-10 text-center text-slate-400 text-xs">
                     Tidak ada rekaman sounding yang cocok.
                   </td>
                 </tr>
               ) : (
-                filtered.map((calc) => {
+                paginatedItems.map((calc) => {
                   const calcType = (calc.sounding_type || 'START').toUpperCase();
-                  const variance = storageService.getCrossDayVariance(calc, calculations);
+                  const variance = storageService.getCrossDayVariance(calc, variancePool);
                   return (
                   <tr key={calc.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="py-3 px-4">
@@ -311,7 +489,7 @@ export default function CalculationHistoryPage({
 
                         {/* Tombol Export Excel */}
                         <button
-                          onClick={() => excelExportService.exportSingleCalculation(calc, tanks, calculations)}
+                          onClick={() => excelExportService.exportSingleCalculation(calc, tanks, variancePool)}
                           className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded"
                           title="Export Sesi Ini ke Excel (.xlsx)"
                         >
@@ -348,14 +526,19 @@ export default function CalculationHistoryPage({
 
       {/* MOBILE CARD LIST */}
       <div className="md:hidden space-y-3">
-        {filtered.length === 0 ? (
+        {isLoadingPage ? (
+          <div className="p-8 text-center text-slate-400 text-xs bg-white rounded-xl border border-slate-200 flex items-center justify-center gap-2">
+            <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
+            <span>Memuat halaman {safeCurrentPage}...</span>
+          </div>
+        ) : paginatedItems.length === 0 ? (
           <div className="p-8 text-center text-slate-400 text-xs bg-white rounded-xl border border-slate-200">
             Tidak ada rekaman sounding yang cocok.
           </div>
         ) : (
-          filtered.map((calc) => {
+          paginatedItems.map((calc) => {
             const calcType = (calc.sounding_type || 'START').toUpperCase();
-            const variance = storageService.getCrossDayVariance(calc, calculations);
+            const variance = storageService.getCrossDayVariance(calc, variancePool);
             return (
             <div
               key={calc.id}
@@ -474,7 +657,7 @@ export default function CalculationHistoryPage({
                 </button>
 
                 <button
-                  onClick={() => excelExportService.exportSingleCalculation(calc, tanks, calculations)}
+                  onClick={() => excelExportService.exportSingleCalculation(calc, tanks, variancePool)}
                   className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded flex items-center gap-1"
                   title="Export Excel"
                 >
@@ -504,6 +687,94 @@ export default function CalculationHistoryPage({
         )}
       </div>
 
+      {/* PAGINATION CONTROLS */}
+      {totalItems > 0 && (
+        <div className="bg-white p-3.5 sm:px-4 sm:py-3 rounded-xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
+          {/* Info jumlah & pilihan jumlah per halaman */}
+          <div className="flex items-center gap-2.5 flex-wrap justify-center sm:justify-start text-xs text-slate-600">
+            <span>
+              Menampilkan{' '}
+              <strong className="text-slate-800">
+                {startItemNumber}–{endItemNumber}
+              </strong>{' '}
+              dari <strong className="text-slate-800">{totalItems}</strong> rekaman
+            </span>
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                isUsingServerPagination
+                  ? 'bg-sky-50 text-sky-700 border-sky-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {isUsingServerPagination ? 'Server' : 'Lokal'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400">|</span>
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                aria-label="Jumlah data per halaman"
+                className="text-xs px-2 py-1 border border-slate-200 rounded-lg bg-slate-50 font-medium text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-sky-500/20"
+              >
+                {PAGE_SIZE_OPTIONS.map((size) => (
+                  <option key={size} value={size}>
+                    {size} / halaman
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Tombol navigasi halaman */}
+          <div className="flex items-center gap-1 flex-wrap justify-center">
+            <button
+              type="button"
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              disabled={safeCurrentPage <= 1 || isLoadingPage}
+              className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sebelumnya</span>
+            </button>
+
+            {pageNumbers.map((pageNum, idx) =>
+              pageNum === '...' ? (
+                <span
+                  key={`ellipsis-${idx}`}
+                  className="px-2 py-1 text-xs text-slate-400 select-none"
+                >
+                  ...
+                </span>
+              ) : (
+                <button
+                  key={pageNum}
+                  type="button"
+                  onClick={() => setCurrentPage(pageNum)}
+                  disabled={isLoadingPage}
+                  className={`min-w-[32px] h-8 px-2 text-xs font-semibold rounded-lg border transition-colors ${
+                    pageNum === safeCurrentPage
+                      ? 'bg-sky-600 text-white border-sky-600 shadow-2xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {pageNum}
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              disabled={safeCurrentPage >= totalPages || isLoadingPage}
+              className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors"
+            >
+              <span className="hidden sm:inline">Berikutnya</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* DETAIL MODAL DENGAN RINCIAN RUMUS MATEMATIS & EXCEL EXPORT */}
       {selectedCalc && (
         <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-xs">
@@ -528,7 +799,7 @@ export default function CalculationHistoryPage({
               <div className="flex items-center gap-2">
                 {/* Tombol Export Excel di Header Modal */}
                 <button
-                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks, calculations)}
+                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks, variancePool)}
                   className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-all"
                   title="Unduh laporan ini dalam format Excel (.xlsx)"
                 >
@@ -891,7 +1162,7 @@ export default function CalculationHistoryPage({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks, calculations)}
+                  onClick={() => excelExportService.exportSingleCalculation(selectedCalc, tanks, variancePool)}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
@@ -930,6 +1201,7 @@ export default function CalculationHistoryPage({
                 onClick={() => {
                   onDelete(deleteConfirmId);
                   setDeleteConfirmId(null);
+                  setRefreshTick((t) => t + 1);
                 }}
                 className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs"
               >
