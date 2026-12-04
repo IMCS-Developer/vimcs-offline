@@ -11,14 +11,17 @@ import {
   Eye,
   FileSpreadsheet,
   CheckCircle2,
+  RotateCcw,
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
 import { excelExportService } from '../services/excelExportService';
 
 export default function MasterTankPage({
   tanks,
+  deletedTanks = [],
   onSaveTank,
   onDeleteTank,
+  onRestoreTank,
   onPullMaster,
   isPulling,
 }) {
@@ -675,13 +678,64 @@ export default function MasterTankPage({
         </div>
       )}
 
+      {/* TANGKI TERHAPUS (SOFT DELETE) */}
+      {deletedTanks.length > 0 && (
+        <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+              <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+              <span>Tangki / Palka Terhapus — Soft Delete ({deletedTanks.length})</span>
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {deletedTanks.map((tank) => (
+              <div
+                key={tank.id}
+                className="bg-white rounded-lg border border-slate-200/80 p-3 flex items-center justify-between gap-2 opacity-80"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-mono text-xs font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded line-through">
+                      {tank.code}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                        tank.sync_status === 'pending_delete'
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200'
+                      }`}
+                    >
+                      {tank.sync_status === 'pending_delete' ? 'Antre Hapus Server' : 'Terhapus'}
+                    </span>
+                  </div>
+                  <div className="text-xs font-medium text-slate-600 mt-0.5 truncate">
+                    {tank.name}
+                  </div>
+                </div>
+                {onRestoreTank && (
+                  <button
+                    type="button"
+                    onClick={() => onRestoreTank(tank.id)}
+                    className="px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg flex items-center gap-1 shrink-0"
+                    title="Pulihkan master tangki ini"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Pulihkan</span>
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* MODAL KONFIRMASI HAPUS */}
       {deleteConfirmId && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
           <div className="bg-white rounded-xl max-w-sm w-full p-5 space-y-4 shadow-xl">
             <h3 className="font-bold text-slate-800 text-sm">Hapus Master Tangki / Palka?</h3>
             <p className="text-xs text-slate-500">
-              Apakah Anda yakin ingin menghapus data tangki ini dari penyimpanan lokal? Riwayat kalkulasi terdahulu tetap disimpan.
+              Data tangki ini akan ditandai terhapus (soft delete) dan penghapusan akan disinkronkan ke server saat online. Riwayat kalkulasi terdahulu tetap disimpan dan tangki dapat dipulihkan kembali.
             </p>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button

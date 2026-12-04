@@ -333,9 +333,9 @@ export const storageService = {
   },
 
   // ==========================================
-  // MASTER TANGKI (CRUD OFFLINE)
+  // MASTER TANGKI (CRUD OFFLINE + SOFT DELETE)
   // ==========================================
-  getTanks() {
+  getAllTanks() {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.TANKS);
       const isInitialized = localStorage.getItem(STORAGE_KEYS.INITIALIZED);
@@ -389,6 +389,22 @@ export const storageService = {
     }
   },
 
+  getTanks() {
+    return this.getAllTanks().filter((t) => !t.is_deleted);
+  },
+
+  getDeletedTanks() {
+    return this.getAllTanks()
+      .filter((t) => Boolean(t.is_deleted))
+      .sort((a, b) => String(b.deleted_at || '').localeCompare(String(a.deleted_at || '')));
+  },
+
+  getPendingDeleteTanks() {
+    return this.getAllTanks().filter(
+      (t) => Boolean(t.is_deleted) && t.sync_status === 'pending_delete'
+    );
+  },
+
   getActiveTanks() {
     return this.getTanks().filter((t) => t.is_active);
   },
@@ -399,15 +415,59 @@ export const storageService = {
       window.dispatchEvent(new Event('vimcs:tanks-changed'));
 
       // Rekonsiliasi tank_id pada kalkulasi lokal yang masih memakai ID offline sementara ('tk_...')
-      this.reconcileCalculationTankIds(tanks);
+      this.reconcileCalculationTankIds(tanks.filter((t) => !t.is_deleted));
     } catch (e) {
       console.error('Error saving tanks to localStorage:', e);
     }
   },
 
+  /**
+   * Merge master tangki dari server ke lokal tanpa membangkitkan tangki yang sedang pending_delete
+   */
+  mergeServerTanks(serverTanks = []) {
+    if (!Array.isArray(serverTanks)) return [];
+    const localAll = this.getAllTanks();
+    const pendingDeletes = localAll.filter(
+      (t) => Boolean(t.is_deleted) && t.sync_status === 'pending_delete'
+    );
+    const pendingDeleteIds = new Set();
+    const pendingDeleteCodes = new Set();
+    pendingDeletes.forEach((t) => {
+      if (t.id != null) pendingDeleteIds.add(String(t.id));
+      if (t.server_id != null) pendingDeleteIds.add(String(t.server_id));
+      if (t.code) pendingDeleteCodes.add(t.code.toUpperCase());
+    });
+
+    const syncedDeletes = localAll.filter(
+      (t) => Boolean(t.is_deleted) && t.sync_status !== 'pending_delete'
+    );
+
+    const activeFromServer = serverTanks
+      .filter((srv) => {
+        if (!srv || srv.is_deleted || srv.deleted_at) return false;
+        const srvIdStr = srv.id != null ? String(srv.id) : '';
+        const srvCode = (srv.code || '').toUpperCase();
+        if (srvIdStr && pendingDeleteIds.has(srvIdStr)) return false;
+        if (srvCode && pendingDeleteCodes.has(srvCode)) return false;
+        return true;
+      })
+      .map((srv) => ({
+        ...srv,
+        server_id: srv.id,
+        is_deleted: false,
+        deleted_at: null,
+        sync_status: 'synced',
+      }));
+
+    // Gabungkan tangki aktif server + catatan soft-delete lokal
+    const merged = [...activeFromServer, ...pendingDeletes, ...syncedDeletes];
+    this.saveTanks(merged);
+    return activeFromServer;
+  },
+
   reconcileCalculationTankIds(tanks) {
     if (!Array.isArray(tanks) || tanks.length === 0) return;
-    const calculations = this.getCalculations();
+    const calculations = this.getAllCalculations();
     let hasChanges = false;
 
     const tankCodeMap = {};
@@ -447,7 +507,7 @@ export const storageService = {
   },
 
   saveTank(tank) {
-    const tanks = this.getTanks();
+    const tanks = this.getAllTanks();
     const cleanTank = {
       ...tank,
       calibration_type: tank.calibration_type || (tank.sounding_table?.length > 0 ? 'TABLE' : 'LINEAR'),
@@ -456,6 +516,8 @@ export const storageService = {
       display_order: parseInt(tank.display_order, 10) || 0,
       is_active: Boolean(tank.is_active),
       sounding_table: Array.isArray(tank.sounding_table) ? tank.sounding_table : [],
+      is_deleted: false,
+      deleted_at: null,
       updated_at: new Date().toISOString(),
     };
 
@@ -483,16 +545,93 @@ export const storageService = {
 
   deleteTank(id) {
     const targetId = String(id);
-    const tanks = this.getTanks().filter(
-      (t) => String(t.id) !== targetId && String(t.server_id || '') !== targetId
-    );
-    this.saveTanks(tanks);
+    const now = new Date().toISOString();
+    const tanks = this.getAllTanks();
+    let deletedTank = null;
+
+    const updated = tanks.map((t) => {
+      if (String(t.id) === targetId || String(t.server_id || '') === targetId) {
+        const numericServerId =
+          typeof t.server_id === 'number'
+            ? t.server_id
+            : typeof t.id === 'number'
+            ? t.id
+            : /^\d+$/.test(String(t.server_id || t.id || ''))
+            ? parseInt(String(t.server_id || t.id), 10)
+            : null;
+
+        deletedTank = {
+          ...t,
+          server_id: numericServerId,
+          is_deleted: true,
+          deleted_at: now,
+          updated_at: now,
+          sync_status: numericServerId != null ? 'pending_delete' : 'deleted_local',
+        };
+        return deletedTank;
+      }
+      return t;
+    });
+
+    this.saveTanks(updated);
+    return deletedTank;
+  },
+
+  restoreTank(id) {
+    const targetId = String(id);
+    const now = new Date().toISOString();
+    const tanks = this.getAllTanks();
+    let restoredTank = null;
+
+    const updated = tanks.map((t) => {
+      if (String(t.id) === targetId || String(t.server_id || '') === targetId) {
+        restoredTank = {
+          ...t,
+          is_deleted: false,
+          deleted_at: null,
+          updated_at: now,
+          // Pertahankan server_id agar backend Django memulihkan (restore) record soft-delete yang sama tanpa duplikasi
+          sync_status: 'pending_sync',
+        };
+        return restoredTank;
+      }
+      return t;
+    });
+
+    this.saveTanks(updated);
+    return restoredTank;
+  },
+
+  markTankDeletionSynced(idOrServerId) {
+    const targetId = String(idOrServerId);
+    const now = new Date().toISOString();
+    const tanks = this.getAllTanks();
+    let changed = false;
+
+    const updated = tanks.map((t) => {
+      if (
+        Boolean(t.is_deleted) &&
+        (String(t.id) === targetId || String(t.server_id || '') === targetId)
+      ) {
+        changed = true;
+        return {
+          ...t,
+          sync_status: 'synced',
+          synced_at: now,
+        };
+      }
+      return t;
+    });
+
+    if (changed) {
+      this.saveTanks(updated);
+    }
   },
 
   // ==========================================
-  // KALKULASI & RIWAYAT SOUNDING (CRUD OFFLINE)
+  // KALKULASI & RIWAYAT SOUNDING (CRUD OFFLINE + SOFT DELETE)
   // ==========================================
-  getCalculations() {
+  getAllCalculations() {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.CALCULATIONS);
       if (!data) return [];
@@ -506,12 +645,40 @@ export const storageService = {
     }
   },
 
+  getCalculations() {
+    return this.getAllCalculations().filter((c) => !c.is_deleted);
+  },
+
+  getDeletedCalculations() {
+    return this.getAllCalculations()
+      .filter((c) => Boolean(c.is_deleted))
+      .sort((a, b) => String(b.deleted_at || b.updated_at || '').localeCompare(String(a.deleted_at || a.updated_at || '')));
+  },
+
+  getPendingDeleteCalculations() {
+    return this.getAllCalculations().filter(
+      (c) => Boolean(c.is_deleted) && c.sync_status === 'pending_delete'
+    );
+  },
+
+  getPendingSyncCount() {
+    const allCalcs = this.getAllCalculations();
+    const pendingActiveCalcs = allCalcs.filter(
+      (c) => !c.is_deleted && c.sync_status === 'pending_sync'
+    ).length;
+    const pendingDeleteCalcs = allCalcs.filter(
+      (c) => Boolean(c.is_deleted) && c.sync_status === 'pending_delete'
+    ).length;
+    const pendingDeleteTanks = this.getPendingDeleteTanks().length;
+    return pendingActiveCalcs + pendingDeleteCalcs + pendingDeleteTanks;
+  },
+
   getCalculationById(id) {
-    return this.getCalculations().find((c) => c.id === id);
+    return this.getAllCalculations().find((c) => c.id === id);
   },
 
   saveCalculation(data) {
-    const calculations = this.getCalculations();
+    const calculations = this.getAllCalculations();
     const now = new Date();
 
     // Hitung ulang per item dan total akumulasi menggunakan kalibrasi tangki
@@ -584,12 +751,20 @@ export const storageService = {
       sounding_summary: summaries.join(' | '),
       sync_status: isUpdate && data.sync_status === 'synced' ? 'pending_sync' : (data.sync_status || 'pending_sync'),
       server_id: data.server_id || null,
+      is_deleted: false,
+      deleted_at: null,
       created_at: data.created_at || now.toISOString(),
       updated_at: now.toISOString(),
     };
 
     if (isUpdate) {
-      const index = calculations.findIndex((c) => c.id === id);
+      const index = calculations.findIndex(
+        (c) =>
+          c.id === id ||
+          (record.server_id != null &&
+            c.server_id != null &&
+            Number(c.server_id) === Number(record.server_id))
+      );
       if (index !== -1) {
         calculations[index] = record;
       } else {
@@ -609,19 +784,117 @@ export const storageService = {
     return record;
   },
 
-  deleteCalculation(id) {
-    const calculations = this.getCalculations().filter((c) => c.id !== id);
+  /**
+   * Soft delete rekaman kalkulasi.
+   * Menerima ID string/number maupun objek rekaman penuh (penting untuk data dari pagination server
+   * yang belum tentu ada di localStorage).
+   * - Jika memiliki server_id -> sync_status = 'pending_delete' (antre hapus ke server saat online).
+   * - Jika hanya data offline (server_id null) -> sync_status = 'deleted_local'.
+   */
+  deleteCalculation(idOrRecord) {
+    const isObj = idOrRecord && typeof idOrRecord === 'object';
+    const targetId = isObj ? idOrRecord.id : idOrRecord;
+    const rawServerId = isObj ? idOrRecord.server_id : null;
+    const parsedTargetServerId =
+      rawServerId != null && /^\d+$/.test(String(rawServerId).trim())
+        ? parseInt(String(rawServerId).trim(), 10)
+        : typeof targetId === 'string' && /^srv_(\d+)$/.test(targetId)
+        ? parseInt(targetId.replace('srv_', ''), 10)
+        : null;
+
+    const now = new Date().toISOString();
+    const calculations = this.getAllCalculations();
+    let deletedRecord = null;
+    let found = false;
+
+    const updated = calculations.map((c) => {
+      const matchById = targetId != null && String(c.id) === String(targetId);
+      const matchByServerId =
+        parsedTargetServerId != null &&
+        c.server_id != null &&
+        Number(c.server_id) === parsedTargetServerId;
+
+      if (matchById || matchByServerId) {
+        found = true;
+        const effectiveServerId =
+          c.server_id != null && /^\d+$/.test(String(c.server_id).trim())
+            ? parseInt(String(c.server_id).trim(), 10)
+            : parsedTargetServerId;
+
+        deletedRecord = {
+          ...c,
+          server_id: effectiveServerId,
+          is_deleted: true,
+          deleted_at: now,
+          updated_at: now,
+          sync_status: effectiveServerId != null ? 'pending_delete' : 'deleted_local',
+        };
+        return deletedRecord;
+      }
+      return c;
+    });
+
+    // Jika rekaman berasal dari halaman pagination server dan belum ada di localStorage
+    if (!found && isObj) {
+      deletedRecord = {
+        ...idOrRecord,
+        id: idOrRecord.id || (parsedTargetServerId != null ? `srv_${parsedTargetServerId}` : 'off_' + Date.now()),
+        server_id: parsedTargetServerId,
+        is_deleted: true,
+        deleted_at: now,
+        updated_at: now,
+        sync_status: parsedTargetServerId != null ? 'pending_delete' : 'deleted_local',
+      };
+      updated.unshift(deletedRecord);
+    }
+
     try {
-      localStorage.setItem(STORAGE_KEYS.CALCULATIONS, JSON.stringify(calculations));
+      localStorage.setItem(STORAGE_KEYS.CALCULATIONS, JSON.stringify(updated));
       window.dispatchEvent(new Event('vimcs:calculations-changed'));
     } catch (e) {
-      console.error('Error deleting calculation:', e);
+      console.error('Error soft-deleting calculation:', e);
     }
+
+    return deletedRecord;
+  },
+
+  /**
+   * Pulihkan rekaman kalkulasi yang telah di-soft-delete.
+   */
+  restoreCalculation(id) {
+    const targetId = String(id);
+    const now = new Date().toISOString();
+    const calculations = this.getAllCalculations();
+    let restoredRecord = null;
+
+    const updated = calculations.map((c) => {
+      if (String(c.id) === targetId) {
+        restoredRecord = {
+          ...c,
+          is_deleted: false,
+          deleted_at: null,
+          updated_at: now,
+          // Pertahankan server_id agar backend Django memulihkan record soft-delete yang sama (tidak duplikat)
+          sync_status: 'pending_sync',
+        };
+        return restoredRecord;
+      }
+      return c;
+    });
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.CALCULATIONS, JSON.stringify(updated));
+      window.dispatchEvent(new Event('vimcs:calculations-changed'));
+    } catch (e) {
+      console.error('Error restoring calculation:', e);
+    }
+
+    return restoredRecord;
   },
 
   markAsSynced(syncedResults) {
     if (!Array.isArray(syncedResults) || syncedResults.length === 0) return;
-    const calculations = this.getCalculations();
+    const calculations = this.getAllCalculations();
 
     const mapping = {};
     syncedResults.forEach((res) => {
@@ -632,7 +905,7 @@ export const storageService = {
 
     const updated = calculations.map((calc) => {
       const match = mapping[calc.id];
-      if (match) {
+      if (match && !calc.is_deleted) {
         return {
           ...calc,
           sync_status: 'synced',
@@ -652,17 +925,65 @@ export const storageService = {
   },
 
   /**
+   * Tandai daftar rekaman soft-delete yang penghapusannya sudah berhasil disinkronkan ke server
+   */
+  markDeletionsAsSynced(deletedItems = []) {
+    if (!Array.isArray(deletedItems) || deletedItems.length === 0) return;
+    const calculations = this.getAllCalculations();
+    const now = new Date().toISOString();
+
+    const idSet = new Set();
+    const serverIdSet = new Set();
+    deletedItems.forEach((item) => {
+      if (!item) return;
+      if (typeof item === 'string' || typeof item === 'number') {
+        idSet.add(String(item));
+      } else {
+        if (item.id != null) idSet.add(String(item.id));
+        if (item.offline_id != null) idSet.add(String(item.offline_id));
+        if (item.server_id != null) serverIdSet.add(Number(item.server_id));
+      }
+    });
+
+    let changed = false;
+    const updated = calculations.map((calc) => {
+      const matchId = idSet.has(String(calc.id));
+      const matchServerId =
+        calc.server_id != null && serverIdSet.has(Number(calc.server_id));
+      if (calc.is_deleted && (matchId || matchServerId)) {
+        changed = true;
+        return {
+          ...calc,
+          sync_status: 'synced',
+          synced_at: now,
+        };
+      }
+      return calc;
+    });
+
+    if (changed) {
+      try {
+        localStorage.setItem(STORAGE_KEYS.CALCULATIONS, JSON.stringify(updated));
+        window.dispatchEvent(new Event('vimcs:calculations-changed'));
+      } catch (e) {
+        console.error('Error updating delete sync status:', e);
+      }
+    }
+  },
+
+  /**
    * Merge data transaksi kalkulasi yang ditarik dari Server ke LocalStorage (Sinkronisasi 2 Arah: Server -> Client).
-   * - Record lokal yang berstatus 'pending_sync' TIDAK ditimpa agar perubahan offline aman.
+   * - Record lokal yang berstatus 'pending_sync' atau 'pending_delete' (soft-deleted) TIDAK ditimpa agar perubahan offline aman.
    * - Record dari server yang belum ada di lokal akan ditambahkan dengan status 'synced'.
-   * - Record yang sudah ada di lokal (status 'synced') akan diperbarui dari server.
+   * - Record yang sudah ada di lokal (status 'synced' aktif) akan diperbarui dari server.
+   * - Record lokal yang sudah 'synced' namun tidak lagi ada di server akan di-soft-delete otomatis.
    */
   mergeServerCalculations(serverRecords = []) {
     if (!Array.isArray(serverRecords)) {
-      return { added: 0, updated: 0, total: this.getCalculations().length };
+      return { added: 0, updated: 0, removed: 0, total: this.getCalculations().length };
     }
 
-    const localCalcs = this.getCalculations();
+    const localCalcs = this.getAllCalculations();
     const localByServerId = new Map();
     localCalcs.forEach((c, idx) => {
       if (c.server_id !== null && c.server_id !== undefined) {
@@ -671,12 +992,34 @@ export const storageService = {
     });
 
     const merged = [...localCalcs];
+    const activeServerIdSet = new Set();
+    const now = new Date().toISOString();
     let added = 0;
     let updated = 0;
+    let removed = 0;
 
     serverRecords.forEach((srv) => {
       if (!srv || srv.id === null || srv.id === undefined) return;
       const srvIdNum = Number(srv.id);
+      const isServerDeleted = Boolean(srv.is_deleted || srv.deleted_at);
+      const existing = localByServerId.get(srvIdNum);
+
+      // Jika server menandai record sebagai soft-deleted
+      if (isServerDeleted) {
+        if (existing && existing.record.sync_status !== 'pending_sync' && !existing.record.is_deleted) {
+          merged[existing.index] = {
+            ...existing.record,
+            is_deleted: true,
+            deleted_at: srv.deleted_at || now,
+            sync_status: 'synced',
+            synced_at: now,
+          };
+          removed++;
+        }
+        return;
+      }
+
+      activeServerIdSet.add(srvIdNum);
       const normalizedType = (srv.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START';
 
       const normalizedItems = (srv.items || []).map((item) => ({
@@ -692,11 +1035,13 @@ export const storageService = {
         notes: item.notes || '',
       }));
 
-      const existing = localByServerId.get(srvIdNum);
-
       if (existing) {
-        // Jangan timpa record lokal yang masih pending_sync
-        if (existing.record.sync_status === 'pending_sync') {
+        // Jangan timpa record lokal yang masih pending_sync atau sudah di-soft-delete lokal (pending_delete)
+        if (
+          existing.record.sync_status === 'pending_sync' ||
+          existing.record.sync_status === 'pending_delete' ||
+          existing.record.is_deleted
+        ) {
           return;
         }
         merged[existing.index] = {
@@ -713,9 +1058,11 @@ export const storageService = {
           sounding_summary: srv.sounding_summary || '',
           sync_status: 'synced',
           server_id: srvIdNum,
+          is_deleted: false,
+          deleted_at: null,
           created_at: srv.created_at || existing.record.created_at,
-          updated_at: srv.updated_at || new Date().toISOString(),
-          synced_at: new Date().toISOString(),
+          updated_at: srv.updated_at || now,
+          synced_at: now,
         };
         updated++;
       } else {
@@ -733,13 +1080,37 @@ export const storageService = {
           total_liters: parseFloat(srv.total_liters) || 0,
           sounding_summary: srv.sounding_summary || '',
           sync_status: 'synced',
-          created_at: srv.created_at || new Date().toISOString(),
-          updated_at: srv.updated_at || new Date().toISOString(),
-          synced_at: new Date().toISOString(),
+          is_deleted: false,
+          deleted_at: null,
+          created_at: srv.created_at || now,
+          updated_at: srv.updated_at || now,
+          synced_at: now,
         });
         added++;
       }
     });
+
+    // Propagasi penghapusan dari server: jika record lokal berstatus 'synced' aktif
+    // namun sudah tidak ada di daftar aktif server, tandai sebagai soft-deleted.
+    for (let i = 0; i < merged.length; i++) {
+      const rec = merged[i];
+      if (
+        !rec.is_deleted &&
+        rec.sync_status === 'synced' &&
+        rec.server_id !== null &&
+        rec.server_id !== undefined &&
+        !activeServerIdSet.has(Number(rec.server_id))
+      ) {
+        merged[i] = {
+          ...rec,
+          is_deleted: true,
+          deleted_at: now,
+          updated_at: now,
+          sync_status: 'synced',
+        };
+        removed++;
+      }
+    }
 
     // Urutkan terbaru di atas berdasarkan tanggal DESC, lalu waktu DESC, lalu created_at DESC
     merged.sort((a, b) => {
@@ -757,7 +1128,12 @@ export const storageService = {
       console.error('Error merging server calculations:', e);
     }
 
-    return { added, updated, total: merged.length };
+    return {
+      added,
+      updated,
+      removed,
+      total: merged.filter((c) => !c.is_deleted).length,
+    };
   },
 
   /**
@@ -790,9 +1166,10 @@ export const storageService = {
       ? allCalculations
       : this.getCalculations();
 
-    // Cari seluruh record END pada tanggal kemarin
+    // Cari seluruh record END aktif (tidak terhapus) pada tanggal kemarin
     const yesterdayEnds = list.filter(
       (c) =>
+        !c.is_deleted &&
         c.id !== startCalc.id &&
         c.calculation_date === prevDate &&
         (c.sounding_type || 'START').toUpperCase() === 'END'

@@ -16,7 +16,11 @@ import { apiService } from './services/apiService';
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [tanks, setTanks] = useState(() => storageService.getTanks());
+  const [deletedTanks, setDeletedTanks] = useState(() => storageService.getDeletedTanks());
   const [calculations, setCalculations] = useState(() => storageService.getCalculations());
+  const [deletedCalculations, setDeletedCalculations] = useState(() =>
+    storageService.getDeletedCalculations()
+  );
   const [settings, setSettings] = useState(() => storageService.getSettings());
 
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -38,7 +42,9 @@ export default function App() {
   // Refresh local data from storage
   const reloadData = useCallback(() => {
     setTanks(storageService.getTanks());
+    setDeletedTanks(storageService.getDeletedTanks());
     setCalculations(storageService.getCalculations());
+    setDeletedCalculations(storageService.getDeletedCalculations());
     setSettings(storageService.getSettings());
   }, []);
 
@@ -59,11 +65,17 @@ export default function App() {
     try {
       const res = await apiService.syncTwoWay();
       if (res.success) {
-        const hasChanges = (res.pushed_count || 0) > 0 || (res.pulled_added || 0) > 0;
+        const hasChanges =
+          (res.pushed_count || 0) > 0 ||
+          (res.deleted_count || 0) > 0 ||
+          (res.deleted_tanks_count || 0) > 0 ||
+          (res.pulled_added || 0) > 0 ||
+          (res.pulled_removed || 0) > 0;
         showToast(res.message, hasChanges ? 'success' : 'info');
         reloadData();
       } else {
         showToast(res.message || 'Gagal menyinkronkan data dengan server', 'error');
+        reloadData();
       }
     } catch (e) {
       showToast('Koneksi gagal atau server tidak merespon', 'error');
@@ -94,7 +106,11 @@ export default function App() {
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      checkConnection();
+      checkConnection().then((reachable) => {
+        if (reachable && settings.auto_sync && storageService.getPendingSyncCount() > 0) {
+          handleSyncAll();
+        }
+      });
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -149,10 +165,61 @@ export default function App() {
     setActiveTab('sounding-new');
   };
 
-  const handleDeleteCalculation = (id) => {
-    storageService.deleteCalculation(id);
-    showToast('Rekaman kalkulasi berhasil dihapus', 'info');
+  const handleDeleteCalculation = async (calcOrId) => {
+    const deleted = storageService.deleteCalculation(calcOrId);
     reloadData();
+
+    if (deleted?.server_id != null && isOnline && isServerReachable) {
+      try {
+        const res = await apiService.deleteCalculationFromServer(deleted.server_id);
+        if (res.success) {
+          storageService.markDeletionsAsSynced([deleted]);
+          showToast('Rekaman kalkulasi berhasil dihapus & disinkronkan ke server', 'success');
+        } else {
+          showToast(
+            'Rekaman dihapus secara lokal (antre sync hapus ke server saat koneksi stabil)',
+            'info'
+          );
+        }
+      } catch (err) {
+        console.warn('Gagal menghapus kalkulasi di server:', err);
+        showToast(
+          'Rekaman dihapus secara lokal (antre sync hapus ke server saat koneksi stabil)',
+          'info'
+        );
+      }
+      reloadData();
+    } else if (deleted?.server_id != null) {
+      showToast(
+        'Rekaman dihapus offline (soft delete — akan disinkronkan ke server saat online)',
+        'info'
+      );
+    } else {
+      showToast('Rekaman offline berhasil dihapus (soft delete)', 'info');
+    }
+
+    return deleted;
+  };
+
+  const handleRestoreCalculation = async (id) => {
+    const restored = storageService.restoreCalculation(id);
+    if (!restored) return;
+    reloadData();
+    showToast('Rekaman kalkulasi berhasil dipulihkan', 'success');
+
+    if (isOnline && isServerReachable) {
+      if (restored.server_id != null) {
+        const res = await apiService.restoreCalculationOnServer(restored.server_id);
+        if (res.success) {
+          storageService.markAsSynced([{ offline_id: restored.id, server_id: restored.server_id }]);
+          reloadData();
+          return;
+        }
+      }
+      if (settings.auto_sync) {
+        handleSyncAll();
+      }
+    }
   };
 
   const handleSaveTank = async (tankData) => {
@@ -175,16 +242,57 @@ export default function App() {
   };
 
   const handleDeleteTank = async (id) => {
-    storageService.deleteTank(id);
-    showToast('Master tangki berhasil dihapus', 'info');
+    const deleted = storageService.deleteTank(id);
     reloadData();
 
-    // Hapus di server jika online
-    if (isOnline && isServerReachable) {
+    // Hapus di server jika online & memiliki server_id
+    if (deleted?.server_id != null && isOnline && isServerReachable) {
       try {
-        await apiService.deleteTankFromServer(id);
+        const ok = await apiService.deleteTankFromServer(deleted.server_id);
+        if (ok) {
+          storageService.markTankDeletionSynced(deleted.server_id);
+          showToast('Master tangki berhasil dihapus & disinkronkan ke server', 'success');
+        } else {
+          showToast('Master tangki dihapus lokal (antre sync hapus ke server)', 'info');
+        }
       } catch (err) {
         console.warn('Gagal menghapus tangki di server:', err);
+        showToast('Master tangki dihapus lokal (antre sync hapus ke server)', 'info');
+      }
+      reloadData();
+    } else if (deleted?.server_id != null) {
+      showToast('Master tangki dihapus offline (akan disinkronkan saat online)', 'info');
+    } else {
+      showToast('Master tangki berhasil dihapus (soft delete)', 'info');
+    }
+  };
+
+  const handleRestoreTank = async (id) => {
+    const restored = storageService.restoreTank(id);
+    if (!restored) return;
+    reloadData();
+    showToast(`Master tangki ${restored.code || ''} berhasil dipulihkan`, 'success');
+
+    if (isOnline && isServerReachable) {
+      try {
+        let serverTank = null;
+        if (restored.server_id != null) {
+          serverTank = await apiService.restoreTankOnServer(restored.server_id);
+        }
+        if (!serverTank) {
+          serverTank = await apiService.pushTankToServer(restored);
+        }
+        if (serverTank && serverTank.id) {
+          storageService.saveTank({
+            ...restored,
+            id: serverTank.id,
+            server_id: serverTank.id,
+            sync_status: 'synced',
+          });
+          reloadData();
+        }
+      } catch (err) {
+        console.warn('Gagal memulihkan tangki ke server:', err);
       }
     }
   };
@@ -195,7 +303,15 @@ export default function App() {
     reloadData();
   };
 
-  const pendingCount = calculations.filter((c) => c.sync_status === 'pending_sync').length;
+  const pendingDeleteCalcCount = deletedCalculations.filter(
+    (c) => c.sync_status === 'pending_delete'
+  ).length;
+  const pendingDeleteTankCount = deletedTanks.filter(
+    (t) => t.sync_status === 'pending_delete'
+  ).length;
+  const pendingDeleteCount = pendingDeleteCalcCount + pendingDeleteTankCount;
+  const pendingCount =
+    calculations.filter((c) => c.sync_status === 'pending_sync').length + pendingDeleteCount;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
@@ -263,9 +379,11 @@ export default function App() {
           {activeTab === 'history' && (
             <CalculationHistoryPage
               calculations={calculations}
+              deletedCalculations={deletedCalculations}
               tanks={tanks}
               onEdit={handleEditCalculation}
               onDelete={handleDeleteCalculation}
+              onRestore={handleRestoreCalculation}
               onSyncAll={handleSyncAll}
               isSyncing={isSyncing}
               isServerReachable={isOnline && isServerReachable}
@@ -275,8 +393,10 @@ export default function App() {
           {activeTab === 'master-tanks' && (
             <MasterTankPage
               tanks={tanks}
+              deletedTanks={deletedTanks}
               onSaveTank={handleSaveTank}
               onDeleteTank={handleDeleteTank}
+              onRestoreTank={handleRestoreTank}
               onPullMaster={handlePullMaster}
               isPulling={isPulling}
             />
@@ -293,6 +413,7 @@ export default function App() {
               isOnline={isOnline}
               isServerReachable={isServerReachable}
               pendingCount={pendingCount}
+              pendingDeleteCount={pendingDeleteCount}
               onSyncAll={handleSyncAll}
               onPullMaster={handlePullMaster}
               onResetAll={handleResetAll}

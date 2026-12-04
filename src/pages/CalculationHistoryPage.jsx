@@ -19,6 +19,7 @@ import {
   ChevronRight,
   AlertTriangle,
   Loader2,
+  RotateCcw,
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
 import { apiService } from '../services/apiService';
@@ -48,9 +49,11 @@ function buildPageNumbers(current, total) {
 
 export default function CalculationHistoryPage({
   calculations = [],
+  deletedCalculations = [],
   tanks = [],
   onEdit,
   onDelete,
+  onRestore,
   onSyncAll,
   isSyncing,
   isServerReachable = false,
@@ -63,7 +66,8 @@ export default function CalculationHistoryPage({
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [selectedCalc, setSelectedCalc] = useState(null);
-  const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  const [deleteConfirmCalc, setDeleteConfirmCalc] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [expandedItems, setExpandedItems] = useState({});
 
   // State pagination server
@@ -99,8 +103,10 @@ export default function CalculationHistoryPage({
     prevIsSyncingRef.current = isSyncing;
   }, [isSyncing]);
 
-  // Ambil data terpaginasi dari backend saat online & bukan filter khusus offline
-  const shouldFetchServer = isServerReachable && syncFilter !== 'pending_sync';
+  // Ambil data terpaginasi dari backend saat online & bukan filter khusus offline / terhapus
+  const isViewingDeleted = syncFilter === 'deleted';
+  const shouldFetchServer =
+    isServerReachable && syncFilter !== 'pending_sync' && !isViewingDeleted;
 
   useEffect(() => {
     if (!shouldFetchServer) {
@@ -156,9 +162,21 @@ export default function CalculationHistoryPage({
     }));
   };
 
-  // Filter logika lokal (untuk mode offline / pending_sync / fallback)
+  // Daftar server_id yang sudah di-soft-delete secara lokal agar tidak muncul lagi saat server pagination
+  const deletedServerIds = useMemo(() => {
+    const set = new Set();
+    deletedCalculations.forEach((c) => {
+      if (c.server_id !== null && c.server_id !== undefined) {
+        set.add(Number(c.server_id));
+      }
+    });
+    return set;
+  }, [deletedCalculations]);
+
+  // Filter logika lokal (untuk mode offline / pending_sync / terhapus / fallback)
   const filtered = useMemo(() => {
-    return calculations.filter((calc) => {
+    const sourceList = isViewingDeleted ? deletedCalculations : calculations;
+    return sourceList.filter((calc) => {
       if (shiftFilter !== 'ALL' && calc.shift.toString() !== shiftFilter) {
         return false;
       }
@@ -166,7 +184,7 @@ export default function CalculationHistoryPage({
       if (typeFilter !== 'ALL' && calcType !== typeFilter) {
         return false;
       }
-      if (syncFilter !== 'ALL' && calc.sync_status !== syncFilter) {
+      if (!isViewingDeleted && syncFilter !== 'ALL' && calc.sync_status !== syncFilter) {
         return false;
       }
       if (search.trim()) {
@@ -182,7 +200,15 @@ export default function CalculationHistoryPage({
       }
       return true;
     });
-  }, [calculations, shiftFilter, typeFilter, syncFilter, search]);
+  }, [isViewingDeleted, deletedCalculations, calculations, shiftFilter, typeFilter, syncFilter, search]);
+
+  // Hasil halaman server yang sudah disaring dari rekaman soft-delete lokal
+  const visibleServerResults = useMemo(() => {
+    if (!isUsingServerPagination) return [];
+    return serverPageData.results.filter(
+      (c) => c.server_id == null || !deletedServerIds.has(Number(c.server_id))
+    );
+  }, [isUsingServerPagination, serverPageData.results, deletedServerIds]);
 
   // Data pending_sync lokal yang cocok dengan filter (ditampilkan di halaman 1 saat mode server + ALL)
   const matchingPendingLocal = useMemo(() => {
@@ -200,9 +226,9 @@ export default function CalculationHistoryPage({
   const paginatedItems = useMemo(() => {
     if (isUsingServerPagination) {
       if (safeCurrentPage === 1 && matchingPendingLocal.length > 0) {
-        return [...matchingPendingLocal, ...serverPageData.results];
+        return [...matchingPendingLocal, ...visibleServerResults];
       }
-      return serverPageData.results;
+      return visibleServerResults;
     }
     const startIdx = (safeCurrentPage - 1) * pageSize;
     return filtered.slice(startIdx, startIdx + pageSize);
@@ -210,7 +236,7 @@ export default function CalculationHistoryPage({
     isUsingServerPagination,
     safeCurrentPage,
     matchingPendingLocal,
-    serverPageData.results,
+    visibleServerResults,
     filtered,
     pageSize,
   ]);
@@ -220,12 +246,12 @@ export default function CalculationHistoryPage({
     if (!isUsingServerPagination) return calculations;
     const map = new Map();
     calculations.forEach((c) => map.set(c.server_id ? `srv_${c.server_id}` : c.id, c));
-    serverPageData.results.forEach((c) => {
+    visibleServerResults.forEach((c) => {
       const key = c.server_id ? `srv_${c.server_id}` : c.id;
       if (!map.has(key)) map.set(key, c);
     });
     return Array.from(map.values());
-  }, [isUsingServerPagination, calculations, serverPageData.results]);
+  }, [isUsingServerPagination, calculations, visibleServerResults]);
 
   const startItemNumber = totalItems === 0 ? 0 : (safeCurrentPage - 1) * pageSize + 1;
   const endItemNumber = Math.min(safeCurrentPage * pageSize, totalItems);
@@ -235,6 +261,10 @@ export default function CalculationHistoryPage({
   );
 
   const pendingList = calculations.filter((c) => c.sync_status === 'pending_sync');
+  const pendingDeleteList = deletedCalculations.filter(
+    (c) => c.sync_status === 'pending_delete'
+  );
+  const totalPendingCount = pendingList.length + pendingDeleteList.length;
 
   // Hitung variance untuk modal detail yang sedang dibuka
   const selectedVariance = selectedCalc
@@ -266,7 +296,7 @@ export default function CalculationHistoryPage({
 
         <div className="flex items-center gap-2 flex-wrap">
           {/* Tombol Export Semua ke Excel */}
-          {exportList.length > 0 && (
+          {!isViewingDeleted && exportList.length > 0 && (
             <button
               onClick={() => excelExportService.exportMultipleCalculations(exportList, tanks)}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5"
@@ -281,16 +311,16 @@ export default function CalculationHistoryPage({
             onClick={onSyncAll}
             disabled={isSyncing}
             className={`px-3.5 py-2 text-white font-semibold rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50 ${
-              pendingList.length > 0
+              totalPendingCount > 0
                 ? 'bg-amber-500 hover:bg-amber-600'
                 : 'bg-sky-600 hover:bg-sky-700'
             }`}
-            title="Sinkronisasi 2 arah: kirim data offline ke server dan tarik data terbaru dari server"
+            title="Sinkronisasi 2 arah: kirim data & penghapusan offline ke server dan tarik data terbaru dari server"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
             <span>
-              {pendingList.length > 0
-                ? `Sync 2 Arah (${pendingList.length} Offline)`
+              {totalPendingCount > 0
+                ? `Sync 2 Arah (${totalPendingCount} Pending)`
                 : 'Sync 2 Arah (Server ↔ Client)'}
             </span>
           </button>
@@ -342,6 +372,9 @@ export default function CalculationHistoryPage({
             <option value="ALL">Semua Status</option>
             <option value="pending_sync">Belum Disinkron (Offline)</option>
             <option value="synced">Tersinkronisasi</option>
+            <option value="deleted">
+              Terhapus / Sampah ({deletedCalculations.length})
+            </option>
           </select>
         </div>
       </div>
@@ -460,7 +493,19 @@ export default function CalculationHistoryPage({
                     </td>
 
                     <td className="py-3 px-3 text-center">
-                      {calc.sync_status === 'synced' ? (
+                      {calc.is_deleted ? (
+                        calc.sync_status === 'pending_delete' ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                            <AlertCircle className="w-3 h-3" />
+                            <span>Antre Hapus</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                            <Trash2 className="w-3 h-3" />
+                            <span>{calc.sync_status === 'synced' ? 'Terhapus' : 'Terhapus Lokal'}</span>
+                          </span>
+                        )
+                      ) : calc.sync_status === 'synced' ? (
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>Tersinkron</span>
@@ -487,32 +532,45 @@ export default function CalculationHistoryPage({
                           <Eye className="w-4 h-4" />
                         </button>
 
-                        {/* Tombol Export Excel */}
-                        <button
-                          onClick={() => excelExportService.exportSingleCalculation(calc, tanks, variancePool)}
-                          className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded"
-                          title="Export Sesi Ini ke Excel (.xlsx)"
-                        >
-                          <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                        </button>
+                        {calc.is_deleted ? (
+                          <button
+                            onClick={() => onRestore && onRestore(calc.id)}
+                            className="px-2 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded flex items-center gap-1"
+                            title="Pulihkan rekaman yang dihapus"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Pulihkan</span>
+                          </button>
+                        ) : (
+                          <>
+                            {/* Tombol Export Excel */}
+                            <button
+                              onClick={() => excelExportService.exportSingleCalculation(calc, tanks, variancePool)}
+                              className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded"
+                              title="Export Sesi Ini ke Excel (.xlsx)"
+                            >
+                              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                            </button>
 
-                        {/* Tombol Edit */}
-                        <button
-                          onClick={() => onEdit(calc)}
-                          className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded"
-                          title="Edit Kalkulasi"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
+                            {/* Tombol Edit */}
+                            <button
+                              onClick={() => onEdit(calc)}
+                              className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded"
+                              title="Edit Kalkulasi"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
 
-                        {/* Tombol Hapus */}
-                        <button
-                          onClick={() => setDeleteConfirmId(calc.id)}
-                          className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded"
-                          title="Hapus"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                            {/* Tombol Hapus */}
+                            <button
+                              onClick={() => setDeleteConfirmCalc(calc)}
+                              className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded"
+                              title="Hapus (Soft Delete)"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -575,7 +633,19 @@ export default function CalculationHistoryPage({
                 </div>
 
                 <div>
-                  {calc.sync_status === 'synced' ? (
+                  {calc.is_deleted ? (
+                    calc.sync_status === 'pending_delete' ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                        <AlertCircle className="w-3 h-3" />
+                        <span>Antre Hapus</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                        <Trash2 className="w-3 h-3" />
+                        <span>Terhapus</span>
+                      </span>
+                    )
+                  ) : calc.sync_status === 'synced' ? (
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                       <CheckCircle2 className="w-3 h-3" />
                       <span>Sync</span>
@@ -656,30 +726,42 @@ export default function CalculationHistoryPage({
                   <span>Detail & Rumus</span>
                 </button>
 
-                <button
-                  onClick={() => excelExportService.exportSingleCalculation(calc, tanks, variancePool)}
-                  className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded flex items-center gap-1"
-                  title="Export Excel"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Excel</span>
-                </button>
+                {calc.is_deleted ? (
+                  <button
+                    onClick={() => onRestore && onRestore(calc.id)}
+                    className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Pulihkan</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => excelExportService.exportSingleCalculation(calc, tanks, variancePool)}
+                      className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded flex items-center gap-1"
+                      title="Export Excel"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Excel</span>
+                    </button>
 
-                <button
-                  onClick={() => onEdit(calc)}
-                  className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded flex items-center gap-1"
-                >
-                  <Edit2 className="w-3.5 h-3.5" />
-                  <span>Edit</span>
-                </button>
+                    <button
+                      onClick={() => onEdit(calc)}
+                      className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded flex items-center gap-1"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
 
-                <button
-                  onClick={() => setDeleteConfirmId(calc.id)}
-                  className="px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded flex items-center gap-1"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Hapus</span>
-                </button>
+                    <button
+                      onClick={() => setDeleteConfirmCalc(calc)}
+                      className="px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
             );
@@ -1183,29 +1265,42 @@ export default function CalculationHistoryPage({
       )}
 
       {/* CONFIRM DELETE MODAL */}
-      {deleteConfirmId && (
+      {deleteConfirmCalc && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
           <div className="bg-white rounded-xl max-w-sm w-full p-5 space-y-4 shadow-xl">
-            <h3 className="font-bold text-sm text-slate-900">Konfirmasi Hapus</h3>
+            <h3 className="font-bold text-sm text-slate-900">Konfirmasi Hapus (Soft Delete)</h3>
             <p className="text-xs text-slate-600">
-              Apakah Anda yakin ingin menghapus rekaman riwayat kalkulasi ini dari penyimpanan browser?
+              Data rekaman tanggal <strong>{deleteConfirmCalc.calculation_date}</strong> akan ditandai sebagai terhapus (soft delete) dan dapat dipulihkan dari filter <em>Terhapus / Sampah</em>.
+              {deleteConfirmCalc.server_id != null && (
+                <span className="block mt-1 text-slate-500">
+                  Penghapusan juga akan disinkronkan ke server {isServerReachable ? 'sekarang' : 'secara otomatis saat online'}.
+                </span>
+              )}
             </p>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
-                onClick={() => setDeleteConfirmId(null)}
-                className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
+                disabled={isDeleting}
+                onClick={() => setDeleteConfirmCalc(null)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg disabled:opacity-50"
               >
                 Batal
               </button>
               <button
-                onClick={() => {
-                  onDelete(deleteConfirmId);
-                  setDeleteConfirmId(null);
-                  setRefreshTick((t) => t + 1);
+                disabled={isDeleting}
+                onClick={async () => {
+                  setIsDeleting(true);
+                  try {
+                    await onDelete(deleteConfirmCalc);
+                  } finally {
+                    setIsDeleting(false);
+                    setDeleteConfirmCalc(null);
+                    setRefreshTick((t) => t + 1);
+                  }
                 }}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs"
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs disabled:opacity-50 flex items-center gap-1.5"
               >
-                Hapus
+                {isDeleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isDeleting ? 'Menghapus...' : 'Ya, Hapus'}</span>
               </button>
             </div>
           </div>

@@ -157,8 +157,8 @@ export const apiService = {
 
       const data = await response.json();
       if (Array.isArray(data) && data.length > 0) {
-        storageService.saveTanks(data);
-        return { success: true, count: data.length, data };
+        const mergedActive = storageService.mergeServerTanks(data);
+        return { success: true, count: mergedActive.length, data: mergedActive };
       }
       return { success: false, message: 'Tidak ada data master di server' };
     } catch (e) {
@@ -167,12 +167,187 @@ export const apiService = {
   },
 
   /**
+   * Hapus (soft/hard delete) satu rekaman kalkulasi di server berdasarkan server_id
+   */
+  async deleteCalculationFromServer(serverId) {
+    try {
+      const numericId =
+        typeof serverId === 'number'
+          ? serverId
+          : /^\d+$/.test(String(serverId || '').trim())
+          ? parseInt(String(serverId).trim(), 10)
+          : NaN;
+
+      if (isNaN(numericId)) {
+        return { success: true, skipped: true, message: 'Tidak memiliki server_id' };
+      }
+
+      const url = this.buildUrl(`jetty-calculations/${numericId}/`);
+      let response = await fetch(url, {
+        method: 'DELETE',
+        headers: { Accept: 'application/json' },
+      });
+
+      // Fallback ke PATCH soft-delete jika backend menolak DELETE (HTTP 405)
+      if (response.status === 405) {
+        response = await fetch(url, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            is_deleted: true,
+            deleted_at: new Date().toISOString(),
+          }),
+        });
+      }
+
+      // 200, 202, 204 = berhasil dihapus; 404 = sudah tidak ada di server
+      if (response.ok || response.status === 404) {
+        return {
+          success: true,
+          alreadyDeleted: response.status === 404,
+        };
+      }
+
+      let errDetail = `HTTP ${response.status}: ${response.statusText}`;
+      try {
+        const errData = await response.json();
+        if (errData?.detail || errData?.error || errData?.message) {
+          errDetail = errData.detail || errData.error || errData.message;
+        }
+      } catch (_) {}
+
+      return { success: false, message: errDetail };
+    } catch (e) {
+      return {
+        success: false,
+        message: e.message || 'Gagal menghapus data kalkulasi di server',
+      };
+    }
+  },
+
+  /**
+   * Pulihkan rekaman kalkulasi yang di-soft-delete di server (POST /api/jetty-calculations/{id}/restore/)
+   */
+  async restoreCalculationOnServer(serverId) {
+    try {
+      const numericId =
+        typeof serverId === 'number'
+          ? serverId
+          : /^\d+$/.test(String(serverId || '').trim())
+          ? parseInt(String(serverId).trim(), 10)
+          : NaN;
+      if (isNaN(numericId)) return { success: false };
+
+      const response = await fetch(this.buildUrl(`jetty-calculations/${numericId}/restore/`), {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) return { success: false, status: response.status };
+      const data = await response.json();
+      return { success: true, data };
+    } catch (e) {
+      return { success: false, message: e.message };
+    }
+  },
+
+  /**
+   * Pulihkan master tangki yang di-soft-delete di server (POST /api/jetty-tanks/{id}/restore/)
+   */
+  async restoreTankOnServer(serverId) {
+    try {
+      const numericId =
+        typeof serverId === 'number'
+          ? serverId
+          : /^\d+$/.test(String(serverId || '').trim())
+          ? parseInt(String(serverId).trim(), 10)
+          : NaN;
+      if (isNaN(numericId)) return null;
+
+      const response = await fetch(this.buildUrl(`jetty-tanks/${numericId}/restore/`), {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) return null;
+      return await response.json();
+    } catch (e) {
+      return null;
+    }
+  },
+
+  /**
+   * Sinkronkan seluruh antrean soft-delete kalkulasi lokal (pending_delete) ke server
+   */
+  async syncDeletedCalculations() {
+    const pendingDeletes = storageService.getPendingDeleteCalculations();
+    if (pendingDeletes.length === 0) {
+      return { success: true, deleted_count: 0, failed_count: 0, message: '' };
+    }
+
+    let deletedCount = 0;
+    let failedCount = 0;
+    let lastError = '';
+
+    for (const calc of pendingDeletes) {
+      const res = await this.deleteCalculationFromServer(calc.server_id);
+      if (res.success) {
+        storageService.markDeletionsAsSynced([calc]);
+        deletedCount++;
+      } else {
+        failedCount++;
+        lastError = res.message || 'Gagal menghapus di server';
+      }
+    }
+
+    return {
+      success: failedCount === 0,
+      deleted_count: deletedCount,
+      failed_count: failedCount,
+      message:
+        failedCount > 0
+          ? `${deletedCount} penghapusan tersinkron, ${failedCount} gagal: ${lastError}`
+          : `${deletedCount} penghapusan berhasil disinkronkan ke server.`,
+    };
+  },
+
+  /**
+   * Sinkronkan seluruh antrean soft-delete master tangki lokal (pending_delete) ke server
+   */
+  async syncDeletedTanks() {
+    const pendingDeletes = storageService.getPendingDeleteTanks();
+    if (pendingDeletes.length === 0) {
+      return { success: true, deleted_count: 0, failed_count: 0 };
+    }
+
+    let deletedCount = 0;
+    let failedCount = 0;
+
+    for (const tank of pendingDeletes) {
+      const serverId = tank.server_id ?? tank.id;
+      const ok = await this.deleteTankFromServer(serverId);
+      if (ok) {
+        storageService.markTankDeletionSynced(serverId);
+        deletedCount++;
+      } else {
+        failedCount++;
+      }
+    }
+
+    return {
+      success: failedCount === 0,
+      deleted_count: deletedCount,
+      failed_count: failedCount,
+    };
+  },
+
+  /**
    * Kirim antrean kalkulasi offline ke server melalui endpoint bulk-sync
    */
   async syncCalculations() {
-    const baseUrl = this.getBaseUrl();
     const allCalcs = storageService.getCalculations();
-    const pendingCalcs = allCalcs.filter((c) => c.sync_status === 'pending_sync');
+    const pendingCalcs = allCalcs.filter((c) => !c.is_deleted && c.sync_status === 'pending_sync');
 
     if (pendingCalcs.length === 0) {
       return { success: true, message: 'Semua data kalkulasi sudah tersinkronisasi.', synced_count: 0 };
@@ -287,6 +462,7 @@ export const apiService = {
    */
   normalizeServerCalculation(srv) {
     if (!srv || typeof srv !== 'object') return null;
+    if (srv.is_deleted || srv.deleted_at) return null;
     const srvIdNum = typeof srv.id === 'number' ? srv.id : parseInt(srv.id, 10);
     const normalizedType = String(srv.sounding_type || 'START').toUpperCase() === 'END' ? 'END' : 'START';
     const normalizedItems = (Array.isArray(srv.items) ? srv.items : []).map((it) => ({
@@ -313,6 +489,8 @@ export const apiService = {
       total_liters: parseFloat(srv.total_liters) || 0,
       sounding_summary: srv.sounding_summary || '',
       sync_status: 'synced',
+      is_deleted: false,
+      deleted_at: null,
       created_at: srv.created_at || '',
       updated_at: srv.updated_at || '',
     };
@@ -438,7 +616,8 @@ export const apiService = {
         total_server: records.length,
         added_count: mergeResult.added,
         updated_count: mergeResult.updated,
-        message: `Berhasil menarik ${records.length} data dari server (${mergeResult.added} baru, ${mergeResult.updated} diperbarui).`,
+        removed_count: mergeResult.removed || 0,
+        message: `Berhasil menarik ${records.length} data dari server (${mergeResult.added} baru, ${mergeResult.updated} diperbarui${mergeResult.removed ? `, ${mergeResult.removed} terhapus` : ''}).`,
       };
     } catch (e) {
       return {
@@ -446,16 +625,26 @@ export const apiService = {
         total_server: 0,
         added_count: 0,
         updated_count: 0,
+        removed_count: 0,
         message: e.message || 'Gagal menarik riwayat transaksi dari server',
       };
     }
   },
 
   /**
-   * Sinkronisasi 2 Arah penuh (Master + Push Client -> Server + Pull Server -> Client)
+   * Sinkronisasi 2 Arah penuh (Hapus Pending + Master + Push Client -> Server + Pull Server -> Client)
    */
   async syncTwoWay() {
-    // 1. Tarik master tangki terbaru terlebih dahulu
+    // 1. Sinkronkan antrean soft-delete master tangki sebelum tarik master
+    let deletedTanksCount = 0;
+    try {
+      const delTankRes = await this.syncDeletedTanks();
+      deletedTanksCount = delTankRes.deleted_count || 0;
+    } catch (err) {
+      console.warn('Gagal menyinkronkan penghapusan tangki:', err);
+    }
+
+    // 2. Tarik master tangki terbaru terlebih dahulu
     let masterCount = 0;
     try {
       const masterRes = await this.pullMasterTanks();
@@ -464,37 +653,51 @@ export const apiService = {
       console.warn('Gagal menarik master tangki:', err);
     }
 
-    // 2. Push data offline lokal yang pending ke server (Client -> Server)
+    // 3. Sinkronkan antrean soft-delete kalkulasi lokal ke server terlebih dahulu
+    const delCalcRes = await this.syncDeletedCalculations();
+
+    // 4. Push data offline lokal yang pending ke server (Client -> Server)
     const pushRes = await this.syncCalculations();
     if (!pushRes.success) {
       return {
         success: false,
         pushed_count: 0,
+        deleted_count: delCalcRes.deleted_count || 0,
+        deleted_tanks_count: deletedTanksCount,
         pulled_added: 0,
         pulled_updated: 0,
+        pulled_removed: 0,
         message: pushRes.message || 'Gagal mengirim data lokal ke server',
       };
     }
 
-    // 3. Pull riwayat transaksi terbaru dari server ke lokal (Server -> Client)
+    // 5. Pull riwayat transaksi terbaru dari server ke lokal (Server -> Client)
     const pullRes = await this.pullCalculations();
     if (!pullRes.success) {
+      const totalChanges = (pushRes.synced_count || 0) + (delCalcRes.deleted_count || 0);
       return {
-        success: pushRes.synced_count > 0,
+        success: totalChanges > 0,
         pushed_count: pushRes.synced_count || 0,
+        deleted_count: delCalcRes.deleted_count || 0,
+        deleted_tanks_count: deletedTanksCount,
         pulled_added: 0,
         pulled_updated: 0,
+        pulled_removed: 0,
         message:
-          pushRes.synced_count > 0
-            ? `Berhasil kirim ${pushRes.synced_count} data ke server, namun gagal tarik data server: ${pullRes.message}`
+          totalChanges > 0
+            ? `Berhasil sinkron ${totalChanges} perubahan lokal ke server, namun gagal tarik data server: ${pullRes.message}`
             : pullRes.message,
       };
     }
 
     const parts = [];
     if (pushRes.synced_count > 0) parts.push(`${pushRes.synced_count} terkirim ke server`);
+    if (delCalcRes.deleted_count > 0) parts.push(`${delCalcRes.deleted_count} penghapusan disinkronkan`);
+    if (deletedTanksCount > 0) parts.push(`${deletedTanksCount} tangki dihapus di server`);
     if (pullRes.added_count > 0) parts.push(`${pullRes.added_count} baru dari server`);
     if (pullRes.updated_count > 0) parts.push(`${pullRes.updated_count} diperbarui`);
+    if (pullRes.removed_count > 0) parts.push(`${pullRes.removed_count} ditandai terhapus`);
+    if (delCalcRes.failed_count > 0) parts.push(`${delCalcRes.failed_count} penghapusan gagal (akan dicoba lagi)`);
 
     const summaryMsg =
       parts.length > 0
@@ -502,11 +705,14 @@ export const apiService = {
         : `Sync 2 Arah selesai: semua data lokal & server sudah sinkron (${pullRes.total_server} rekaman server).`;
 
     return {
-      success: true,
+      success: delCalcRes.failed_count === 0,
       master_count: masterCount,
       pushed_count: pushRes.synced_count || 0,
+      deleted_count: delCalcRes.deleted_count || 0,
+      deleted_tanks_count: deletedTanksCount,
       pulled_added: pullRes.added_count || 0,
       pulled_updated: pullRes.updated_count || 0,
+      pulled_removed: pullRes.removed_count || 0,
       total_server: pullRes.total_server || 0,
       message: summaryMsg,
     };
@@ -559,15 +765,32 @@ export const apiService = {
   async deleteTankFromServer(id) {
     try {
       const serverId = typeof id === 'number' ? id : parseInt(id, 10);
-      if (isNaN(serverId)) return false;
+      if (isNaN(serverId)) return true;
 
-      const response = await fetch(this.buildUrl(`jetty-tanks/${serverId}/`), {
+      const url = this.buildUrl(`jetty-tanks/${serverId}/`);
+      let response = await fetch(url, {
         method: 'DELETE',
         headers: {
           'Accept': 'application/json',
         },
       });
-      return response.ok;
+
+      if (response.status === 405) {
+        response = await fetch(url, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: JSON.stringify({
+            is_deleted: true,
+            is_active: false,
+            deleted_at: new Date().toISOString(),
+          }),
+        });
+      }
+
+      return response.ok || response.status === 404;
     } catch (e) {
       console.warn('Gagal hapus tank di server:', e);
       return false;

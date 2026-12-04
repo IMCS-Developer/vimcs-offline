@@ -25,6 +25,7 @@ export default function SyncSettingsPage({
   isOnline,
   isServerReachable,
   pendingCount,
+  pendingDeleteCount = 0,
   onSyncAll,
   onPullMaster,
   onResetAll,
@@ -211,7 +212,8 @@ export default function SyncSettingsPage({
                 {pendingCount} Data Menunggu Sync
               </div>
               <div className="text-xs text-slate-500 mt-0.5">
-                {calculations.length - pendingCount} data sudah tersinkronisasi
+                {calculations.filter((c) => c.sync_status === 'synced').length} data sudah tersinkronisasi
+                {pendingDeleteCount > 0 ? ` • ${pendingDeleteCount} antre hapus` : ''}
               </div>
             </div>
           </div>

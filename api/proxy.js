@@ -101,6 +101,9 @@ export default async function handler(req, res) {
 
     res.setHeader('X-Proxy-Target', targetUrl);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (backendRes.status === 204) {
+      return res.status(204).end();
+    }
     const contentType = backendRes.headers.get('content-type');
     if (contentType) {
       res.setHeader('Content-Type', contentType);
